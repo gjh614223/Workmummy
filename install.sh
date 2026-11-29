@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One-click installer for workbuddy-local-llm-setup (macOS / Linux)
-# Usage: curl -fsSL https://raw.githubusercontent.com/gjh614223/workbuddy-local-llm-setup/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/gjh614223/WBhelper-model/main/install.sh | bash
 set -euo pipefail
 
-REPO="gjh614223/workbuddy-local-llm-setup"
+REPO="gjh614223/WBhelper-model"
 SKILL_NAME="workbuddy-local-llm-setup"
 SKILLS_DIR="${HOME}/.workbuddy/skills"
 TARGET="${SKILLS_DIR}/${SKILL_NAME}"

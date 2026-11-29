@@ -17,18 +17,18 @@
 
 ```bash
 # 用户级 Skill：对所有项目生效
-git clone https://github.com/gjh614223/workbuddy-local-llm-setup.git ~/.workbuddy/skills/workbuddy-local-llm-setup
+git clone https://github.com/gjh614223/WBhelper-model.git ~/.workbuddy/skills/workbuddy-local-llm-setup
 ```
 
 Windows（Git Bash 或 PowerShell）：
 
 ```powershell
-git clone https://github.com/gjh614223/workbuddy-local-llm-setup.git "$env:USERPROFILE\.workbuddy\skills\workbuddy-local-llm-setup"
+git clone https://github.com/gjh614223/WBhelper-model.git "$env:USERPROFILE\.workbuddy\skills\workbuddy-local-llm-setup"
 ```
 
 ### 途径 2：下载 ZIP
 
-1. 打开 <https://github.com/gjh614223/workbuddy-local-llm-setup> → Code → Download ZIP。
+1. 打开 <https://github.com/gjh614223/WBhelper-model> → Code → Download ZIP。
 2. 解压得到 `workbuddy-local-llm-setup` 目录。
 3. 将该目录整体放入 `~/.workbuddy/skills/`（用户级）或 `<项目>/.workbuddy/skills/`（项目级）。
 
@@ -36,12 +36,12 @@ git clone https://github.com/gjh614223/workbuddy-local-llm-setup.git "$env:USERP
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/gjh614223/workbuddy-local-llm-setup/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gjh614223/WBhelper-model/main/install.sh | bash
 ```
 
 ```powershell
 # Windows PowerShell
-irm https://raw.githubusercontent.com/gjh614223/workbuddy-local-llm-setup/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/gjh614223/WBhelper-model/main/install.ps1 | iex
 ```
 
 脚本会自动下载仓库到用户级 Skill 目录。脚本源码见仓库根目录，建议先阅读再执行。

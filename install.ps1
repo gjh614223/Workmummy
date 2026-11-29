@@ -1,8 +1,8 @@
 # One-click installer for workbuddy-local-llm-setup (Windows PowerShell)
-# Usage: irm https://raw.githubusercontent.com/gjh614223/workbuddy-local-llm-setup/main/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/gjh614223/WBhelper-model/main/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
-$Repo = 'gjh614223/workbuddy-local-llm-setup'
+$Repo = 'gjh614223/WBhelper-model'
 $SkillName = 'workbuddy-local-llm-setup'
 $SkillsDir = Join-Path $env:USERPROFILE '.workbuddy\skills'
 $Target = Join-Path $SkillsDir $SkillName
