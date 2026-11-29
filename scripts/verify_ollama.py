@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Verify Ollama's OpenAI-compatible endpoint and a minimal inference.
+
+Usage:
+    python verify_ollama.py --model qwen3:8b
+    python verify_ollama.py --model qwen3:8b --base http://127.0.0.1:11434 --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+DEFAULT_BASE = "http://127.0.0.1:11434"
+
+
+def _get(url: str, timeout: int) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError) as exc:
+        return 0, str(exc)
+
+
+def _chat_completion(base: str, model: str, timeout: int) -> tuple[int, str]:
+    payload = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with the single word: OK"}],
+        "stream": False,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base}/v1/chat/completions",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError) as exc:
+        return 0, str(exc)
+
+
+def verify(base: str, model: str, timeout: int = 60) -> dict[str, Any]:
+    result: dict[str, Any] = {"base": base, "model": model, "checks": []}
+
+    status, body = _get(f"{base}/v1/models", 10)
+    if status == 200:
+        try:
+            names = [item.get("id") for item in json.loads(body).get("data", [])]
+        except (ValueError, AttributeError):
+            names = []
+        result["checks"].append({
+            "name": "OpenAI-compatible /v1/models",
+            "ok": True,
+            "detail": f"models: {names}",
+        })
+        result["model_listed"] = model in names if names else None
+        if names and model not in names:
+            result["checks"].append({
+                "name": "model name match",
+                "ok": False,
+                "detail": f"'{model}' not in list; model names must match ollama list tag exactly",
+            })
+    else:
+        result["checks"].append({
+            "name": "OpenAI-compatible /v1/models",
+            "ok": False,
+            "detail": f"HTTP {status}: {body[:300]}",
+        })
+
+    status, body = _chat_completion(base, model, timeout)
+    if status == 200:
+        try:
+            content = json.loads(body)["choices"][0]["message"]["content"]
+            detail = f"reply: {content[:120]!r}"
+        except (ValueError, KeyError, IndexError, TypeError):
+            detail = body[:200]
+        result["checks"].append({"name": "chat completion", "ok": True, "detail": detail})
+    else:
+        result["checks"].append({
+            "name": "chat completion",
+            "ok": False,
+            "detail": f"HTTP {status}: {body[:300]}",
+        })
+
+    result["all_ok"] = all(check["ok"] for check in result["checks"])
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify Ollama OpenAI-compatible API.")
+    parser.add_argument("--model", required=True, help="model tag, e.g. qwen3:8b")
+    parser.add_argument("--base", default=DEFAULT_BASE)
+    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    result = verify(args.base, args.model, args.timeout)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"=== Ollama 连通性验证：{args.base} / {args.model} ===")
+        for check in result["checks"]:
+            flag = "通过" if check["ok"] else "失败"
+            print(f"[{flag}] {check['name']}：{check['detail']}")
+        print()
+        print("显存占用判读：运行 ollama ps")
+        print("  100% GPU  = 全部装入显存，速度最快")
+        print("  100% CPU  = 全部在系统内存，速度慢一个量级")
+        print("  混合比例  = 部分层卸载到内存")
+    return 0 if result["all_ok"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
