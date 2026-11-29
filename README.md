@@ -16,14 +16,14 @@ Three properties follow from the local deployment architecture. First, conversat
 
 ## 2. Prerequisites
 
-| Requirement | Detail |
-|---|---|
-| WorkBuddy | Desktop client with support for custom models. WorkBuddy officially supports local Ollama deployment. |
-| Python | Version 3 or newer. All bundled scripts use only the Python standard library; no third-party packages are required. |
-| Ollama | Version 0.40.18 or a comparable recent release. The skill can guide installation if it is absent. |
-| Disk space | At least 4 GB for the Ollama binaries, plus space for model weights. Model files range from roughly 0.5 GB to more than 40 GB. |
-| Memory | 8 GB of system memory for 3B-class models; 16 GB for 7B–8B models. See the hardware table in section 6.2. |
-| Network | Required only to download the skill package and the model weights. Inference itself is offline. |
+| Requirement | Detail                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| WorkBuddy   | Desktop client with support for custom models. WorkBuddy officially supports local Ollama deployment.                          |
+| Python      | Version 3 or newer. All bundled scripts use only the Python standard library; no third-party packages are required.            |
+| Ollama      | Version 0.40.18 or a comparable recent release. The skill can guide installation if it is absent.                              |
+| Disk space  | At least 4 GB for the Ollama binaries, plus space for model weights. Model files range from roughly 0.5 GB to more than 40 GB. |
+| Memory      | 8 GB of system memory for 3B-class models; 16 GB for 7B–8B models. See the hardware table in section 6.2.                      |
+| Network     | Required only to download the skill package and the model weights. Inference itself is offline.                                |
 
 **Speculation note.** The memory figures in this document are conservative estimates for Q4 quantization at approximately 8k context, compiled from public guides. Actual usage depends on context length, concurrency, and runtime overhead. Always confirm with `ollama ps` after loading a model.
 
@@ -38,20 +38,16 @@ This section explains how to obtain the skill files and place them where WorkBud
 1. Obtain the ZIP file `workbuddy-local-llm-setup.zip` from the distribution channel provided with this documentation.
 2. Extract the archive with Windows Explorer, macOS Archive Utility, or `unzip`. The extracted top-level folder must be `workbuddy-local-llm-setup`; it must contain `SKILL.md` at its root. If extraction produces an extra nested folder, move the inner folder up so that `SKILL.md` sits directly inside `workbuddy-local-llm-setup`.
 3. Copy the entire `workbuddy-local-llm-setup` folder into the user-level skill directory:
-
    ```bash
    # macOS / Linux
    cp -R workbuddy-local-llm-setup ~/.workbuddy/skills/
    ```
-
    ```powershell
    # Windows PowerShell
    Copy-Item -Recurse workbuddy-local-llm-setup "$env:USERPROFILE\.workbuddy\skills\"
    ```
-
 4. Restart the WorkBuddy client so that the skill list is refreshed.
 5. Confirm installation by checking that the following path exists and contains `SKILL.md`:
-
    ```bash
    # macOS / Linux
    ls ~/.workbuddy/skills/workbuddy-local-llm-setup/SKILL.md
@@ -168,13 +164,11 @@ Configuration is performed in the graphical interface; WorkBuddy does not requir
 1. Open Settings → Models → Custom Models → Add Model. The model selector in the conversation area also offers a configuration shortcut.
 2. Select the **Ollama** provider if available; otherwise choose Custom.
 3. Fill in three fields:
-
-   | Field | Value | Note |
-   |---|---|---|
-   | Base URL | `http://127.0.0.1:11434/v1` | The `/v1` suffix is required. Omitting it causes 404 errors or no output. |
-   | API Key | Any placeholder, for example `ollama` | Local Ollama does not validate keys. Models pointing to localhost are exempt from the "missing API key" restriction. |
-   | Model name | The exact tag from `ollama list` | Include the colon and version suffix. |
-
+   | Field      | Value                                 | Note                                                                                                                 |
+   | ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+   | Base URL   | `http://127.0.0.1:11434/v1`           | The `/v1` suffix is required. Omitting it causes 404 errors or no output.                                            |
+   | API Key    | Any placeholder, for example `ollama` | Local Ollama does not validate keys. Models pointing to localhost are exempt from the "missing API key" restriction. |
+   | Model name | The exact tag from `ollama list`      | Include the colon and version suffix.                                                                                |
 4. Enable **Tool Calling**. This is required for Agent features such as reading local files. If the model supports images, enable image input as well.
 5. Set input and output limits according to the model's context window; lower them if memory is constrained.
 6. Click **Test Connection**, then **Save** only after the test succeeds.
@@ -190,88 +184,16 @@ Do not validate with a trivial prompt such as "hello". A short prompt succeeds e
 2. Ask WorkBuddy to perform a task that requires reading a local file or invoking a tool, such as summarising a document.
 3. Confirm that the tool-call loop completes. Only then is the installation verified.
 
----
-
-## 6. Downloading Models in Detail
-
-### 6.1 Verify disk space before downloading
-
-Model weights are large. Check free space first:
-
-```bash
-# macOS / Linux
-df -h ~
-
-# Windows PowerShell
-Get-PSDrive C | Select-Object Free
-```
-
-A minimum of 4 GB is needed for the Ollama binaries. Add the model size from the table below and leave headroom for context and temporary files.
-
-### 6.2 Choose a model that fits the hardware
-
-The following figures are estimates for Q4 quantization at roughly 8k context, compiled from public guides (see References). Treat them as planning values, not guarantees.
-
-| Model tier | Example tag | Approximate Q4 size | Minimum memory / VRAM | Typical hardware |
-|---|---|---|---|---|
-| Ultra-light | `qwen3:0.6b`, `qwen3:1.7b` | 0.5–2 GB | 4 GB RAM | Older laptop, single-board computer |
-| Entry | `llama3.2:3b`, `qwen3:4b` | 2–2.5 GB | 6–8 GB RAM | 8 GB laptop |
-| Mainstream | `qwen3:8b`, `llama3.1:8b`, `deepseek-r1:8b` | 4–5 GB | 8 GB VRAM or 16 GB RAM | Consumer GPU, 16 GB laptop |
-| Advanced | `qwen3:14b`, `deepseek-r1:14b`, `gemma3:12b` | 7–9 GB | 16 GB VRAM or 32 GB RAM | High-end laptop, 16 GB GPU |
-| Workstation | `qwen3:32b`, `gemma3:27b` | 13–20 GB | 24 GB VRAM | RTX 3090 / 4090 class |
-| High end | `llama3.3:70b`, `deepseek-r1:70b` | 34–43 GB | 48 GB VRAM or multi-GPU | workstation or large-memory Mac |
-
-A useful rule of thumb: model size in GB is approximately the parameter count in billions multiplied by bytes per weight. Q4 uses about 0.5 bytes per weight; FP16 uses about 2. Add 1–2 GB for context and runtime overhead. Apple Silicon uses unified memory, so a 64 GB machine can run a 70B-class Q4 model.
-
-**Measured observation.** In a test on 29 November 2026, `qwen3:0.6b` downloaded successfully and loaded at 100% GPU, but returned HTTP 500 with `prediction aborted, token repeat limit reached` during inference. A 4B model on the same machine returned a complete answer. Ultra-small models (1B or less) are therefore suitable for verifying that the download and deployment path works, but a model of 4B or above is recommended for real use.
-
-### 6.3 Pull the model
-
-Use the exact tag published by Ollama:
-
-```bash
-ollama pull qwen3:8b
-ollama pull deepseek-r1:8b
-ollama pull gemma3:12b
-```
-
-Ollama downloads the default Q4 quantization, verifies the SHA-256 digest, and writes a manifest. A successful pull ends with `success`. The `qwen3:0.6b` test download was 522 MB and completed in approximately two minutes on a connection delivering about 4.8 MB/s.
-
-**Tag rules.** A tag may include a colon and a suffix, for example `qwen3:8b-16k`. The name entered in WorkBuddy must match the tag reported by `ollama list` exactly. A mismatch produces HTTP 400 or 404 and appears as no output in the client.
-
-### 6.4 Confirm the download
-
-```bash
-ollama list                 # downloaded models and sizes
-ollama show qwen3:8b        # model details
-ollama run qwen3:8b         # interactive test
-ollama ps                   # currently loaded models and CPU/GPU split
-```
-
-### 6.5 Manage downloaded models
-
-```bash
-ollama rm qwen3:8b          # remove a model and reclaim disk space
-ollama stop qwen3:8b        # unload a model from memory
-```
-
-Models are stored in the user home directory by default. To relocate them, set the `OLLAMA_MODELS` environment variable and restart Ollama. To use a proxy for downloads, set `HTTPS_PROXY`; Ollama uses HTTPS for model pulls, and setting `HTTP_PROXY` may disrupt client connections.
-
-### 6.6 If the model does not fit in VRAM
-
-Ollama offloads model layers to system memory when VRAM is insufficient. The model still runs, but generation is substantially slower. Options, in order of preference, are: select a smaller model, use a lower quantization such as Q3, shorten the context with `OLLAMA_CONTEXT_LENGTH`, or quantize the KV cache with `OLLAMA_KV_CACHE_TYPE=q8_0`.
-
----
 
 ## 7. Script Reference
 
 All scripts are in `scripts/` and require only Python 3.
 
-| Script | Purpose | Key parameters |
-|---|---|---|
-| `detect_hardware.py` | Report OS, CPU, RAM, GPU/VRAM, disk, Ollama status | `--json`, `-o <file>` |
-| `recommend_model.py` | Recommend models by memory budget and use case | `--hardware <file>`, `--ram-gb`, `--vram-gb`, `--use`, `--top`, `--json` |
-| `verify_ollama.py` | Check the OpenAI-compatible endpoint and run one inference | `--model <tag>`, `--base`, `--timeout`, `--json` |
+| Script               | Purpose                                                    | Key parameters                                                           |
+| -------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `detect_hardware.py` | Report OS, CPU, RAM, GPU/VRAM, disk, Ollama status         | `--json`, `-o <file>`                                                    |
+| `recommend_model.py` | Recommend models by memory budget and use case             | `--hardware <file>`, `--ram-gb`, `--vram-gb`, `--use`, `--top`, `--json` |
+| `verify_ollama.py`   | Check the OpenAI-compatible endpoint and run one inference | `--model <tag>`, `--base`, `--timeout`, `--json`                         |
 
 ---
 
@@ -298,16 +220,16 @@ workbuddy-local-llm-setup/
 
 ## 9. Troubleshooting
 
-| Symptom | Likely cause | Action |
-|---|---|---|
-| No output or HTTP 404 in WorkBuddy | Base URL missing `/v1`, or service not running | Verify `curl http://127.0.0.1:11434/v1/models` and re-check the URL |
-| Model not found (HTTP 400/404) | Model name does not match the tag | Copy the exact name from `ollama list` |
-| Model greyed out with an error icon | Incomplete endpoint or key configuration | Reopen the configuration panel and complete the fields |
-| Tools are not invoked | Tool Calling disabled | Enable the Tool Calling option and re-save |
-| Output truncated | Context window too small | Raise `OLLAMA_CONTEXT_LENGTH` and the WorkBuddy context setting |
-| `token repeat limit reached` | Model-quality issue, common below 1B | Use a 4B or larger model; this is not a deployment failure |
-| Very slow generation | Model running on CPU | Check `ollama ps`; reduce model size or quantization |
-| Configuration changes not applied | Client or tray process still running | Exit WorkBuddy completely, including the tray icon, then restart |
+| Symptom                             | Likely cause                                   | Action                                                              |
+| ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------- |
+| No output or HTTP 404 in WorkBuddy  | Base URL missing `/v1`, or service not running | Verify `curl http://127.0.0.1:11434/v1/models` and re-check the URL |
+| Model not found (HTTP 400/404)      | Model name does not match the tag              | Copy the exact name from `ollama list`                              |
+| Model greyed out with an error icon | Incomplete endpoint or key configuration       | Reopen the configuration panel and complete the fields              |
+| Tools are not invoked               | Tool Calling disabled                          | Enable the Tool Calling option and re-save                          |
+| Output truncated                    | Context window too small                       | Raise `OLLAMA_CONTEXT_LENGTH` and the WorkBuddy context setting     |
+| `token repeat limit reached`        | Model-quality issue, common below 1B           | Use a 4B or larger model; this is not a deployment failure          |
+| Very slow generation                | Model running on CPU                           | Check `ollama ps`; reduce model size or quantization                |
+| Configuration changes not applied   | Client or tray process still running           | Exit WorkBuddy completely, including the tray icon, then restart    |
 
 ---
 
@@ -323,7 +245,9 @@ workbuddy-local-llm-setup/
 
 ## 11. References (MLA)
 
-"Model Configuration | WorkBuddy - AI Agent Office Paradigm." *WorkBuddy*, www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model. Accessed 29 Nov. 2026.
+|                      |                                                                                                                                                                                                                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Model Configuration | WorkBuddy - AI Agent Office Paradigm." *WorkBuddy*, [www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model](http://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model). Accessed 29 Nov. 2026. |
 
 "Windows." *Ollama*, docs.ollama.com/windows. Accessed 29 Nov. 2026.
 
@@ -331,9 +255,9 @@ workbuddy-local-llm-setup/
 
 "Ollama VRAM Requirements: Complete 2026 Guide to GPU Memory for Local LLMs." *LocalLLM.in*, localllm.in/blog/ollama-vram-requirements-for-local-llms. Accessed 29 Nov. 2026.
 
-"LLM VRAM Calculator: Can Your GPU Run It? (2026)." *PromptZone*, www.promptzone.com/llm-gpu-calculator. Accessed 29 Nov. 2026.
+"LLM VRAM Calculator: Can Your GPU Run It? (2026)." *PromptZone*, [www.promptzone.com/llm-gpu-calculator](http://www.promptzone.com/llm-gpu-calculator). Accessed 29 Nov. 2026.
 
-"本地运行 Ollama 的硬件要求：内存、显卡、CPU." *Agent Lingshu*, www.ainomam.com/zh/post/run-ollama-locally-requirements-2026. Accessed 29 Nov. 2026.
+"本地运行 Ollama 的硬件要求：内存、显卡、CPU." *Agent Lingshu*, [www.ainomam.com/zh/post/run-ollama-locally-requirements-2026](http://www.ainomam.com/zh/post/run-ollama-locally-requirements-2026). Accessed 29 Nov. 2026.
 
 "開源模型怎麼選？一次搞懂 Llama、Qwen、DeepSeek 授權與量化規格." *Ted聊科技*, adersaytech.com/ai-hardware/open-source-llm-family-guide.html. Accessed 29 Nov. 2026.
 
