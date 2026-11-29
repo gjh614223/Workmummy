@@ -86,10 +86,21 @@ def verify(base: str, model: str, timeout: int = 60) -> dict[str, Any]:
             detail = body[:200]
         result["checks"].append({"name": "chat completion", "ok": True, "detail": detail})
     else:
+        detail = f"HTTP {status}: {body[:300]}"
+        # Distinguish a dead service from a model-quality failure.
+        if "token repeat limit" in body.lower():
+            detail += (" | DIAGNOSIS: model推理触发重复限制，多为极小模型(<=1B)的"
+                       "质量问题，非部署故障。请改用更大模型(如 4B+)或换提示词重试。")
+            result["failure_type"] = "model_quality"
+        elif status == 0:
+            detail += " | DIAGNOSIS: 无法连接服务，检查 Ollama 是否运行。"
+            result["failure_type"] = "service_unreachable"
+        else:
+            result["failure_type"] = "http_error"
         result["checks"].append({
             "name": "chat completion",
             "ok": False,
-            "detail": f"HTTP {status}: {body[:300]}",
+            "detail": detail,
         })
 
     result["all_ok"] = all(check["ok"] for check in result["checks"])
