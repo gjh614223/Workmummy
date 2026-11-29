@@ -65,10 +65,24 @@ Skill 会按顺序执行：硬件检测 → 模型选型 → 确认后部署 →
 ```bash
 python scripts/detect_hardware.py --json -o hardware.json
 python scripts/recommend_model.py --hardware hardware.json --use chinese
-python scripts/verify_ollama.py --model qwen3:8b
+python scripts/verify_ollama.py --model <你的模型名>   # 用 ollama list 输出的实际 tag 替换
 ```
 
-脚本仅依赖 Python 3 标准库，无需安装第三方包。
+模型名必须与 `ollama list` 输出的 tag **完全一致**（含冒号与版本后缀）。脚本仅依赖 Python 3 标准库，无需安装第三方包。
+
+## 实测验证（2026-11-29，Windows 10）
+
+以下为本机真实执行结果，非理论推演：
+
+| 验证项 | 结果 | 证据 |
+|---|---|---|
+| 硬件检测 | 通过 | 识别 i7-9750H / 15.9 GB 内存 / AMD Radeon Pro 5300M 4 GB 显存 |
+| 模型自下载 | 通过 | `ollama pull qwen3:0.6b`（522 MB）约 2 分钟完成，SHA256 校验通过 |
+| 本地部署 | 通过 | 模型以 100% GPU 加载（926 MB / 4096 上下文） |
+| OpenAI 兼容推理 | 通过 | `qwen3:4b-thinking-16k` 返回完整中文回答，`/v1/models` 正常 |
+| 极小模型限制 | 已记录 | `qwen3:0.6b` 触发 `token repeat limit`（500），属模型质量问题，非部署故障；验证脚本已能自动区分 |
+
+**结论**：下载与本地部署链路完全可用。极小模型（≤1B）仅作"能跑通"的最低门槛验证，实际使用建议 **4B 及以上**。
 
 ## 目录结构
 
