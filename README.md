@@ -1,38 +1,38 @@
-# WorkBuddy 本地大模型部署助手
+# WorkBuddy Local LLM Setup
 
-一个 WorkBuddy Skill：自动检测本机硬件，按配置从主流免费开源模型中推荐可运行者，通过 Ollama 本地部署，并接入 WorkBuddy 作为自定义模型底座。数据不出本机、离线可用、零 API Token 费用。
+A WorkBuddy Skill that detects your machine's hardware, recommends free open-weight models that fit it, deploys them locally with Ollama, and connects them to WorkBuddy as custom models. Your data stays on your device, works offline, and costs no API tokens.
 
-> 本 Skill 代码采用 **MIT** 许可证。被推荐的模型权重许可证各不相同（Apache 2.0 / MIT / 社区许可 / 自定义条款），**MIT 不覆盖模型权重**。详见 [`references/model_catalog.md`](references/model_catalog.md)。
+> **License note:** The Skill code is MIT licensed. The model weights it recommends carry their own licenses (Apache 2.0, MIT, community licenses, or custom terms). **MIT does not cover the model weights.** See [references/model_catalog.md](references/model_catalog.md).
 
-## 功能
+## Features
 
-- 跨平台硬件检测（Windows / macOS / Linux），探测失败明确标注"未知"，不臆造数值。
-- 按显存/内存档位与用途（通用 / 中文 / 代码 / 推理 / 多模态 / 极轻量）推荐模型。
-- Ollama 安装与配置指引、OpenAI 兼容接口连通性验证。
-- WorkBuddy 图形界面接入全流程与排错清单（含工具调用开关、上下文设置、真实任务验收）。
+- Cross-platform hardware detection (Windows / macOS / Linux). Failed probes are marked as "unknown" rather than guessed.
+- Model recommendations by VRAM/RAM tier and use case (general / Chinese / coding / reasoning / vision / ultra-light).
+- Ollama installation guidance and OpenAI-compatible endpoint verification.
+- Step-by-step WorkBuddy integration with troubleshooting (tool-calling toggle, context settings, real-task verification).
 
-## 安装途径（任选其一）
+## Installation (choose one)
 
-### 途径 1：Git clone（推荐）
+### Option 1: Git clone (recommended)
 
 ```bash
-# 用户级 Skill：对所有项目生效
+# User-level Skill: available in all projects
 git clone https://github.com/gjh614223/Workmummy.git ~/.workbuddy/skills/workbuddy-local-llm-setup
 ```
 
-Windows（Git Bash 或 PowerShell）：
+Windows (Git Bash or PowerShell):
 
 ```powershell
 git clone https://github.com/gjh614223/Workmummy.git "$env:USERPROFILE\.workbuddy\skills\workbuddy-local-llm-setup"
 ```
 
-### 途径 2：下载 ZIP
+### Option 2: Download ZIP
 
-1. 打开 <https://github.com/gjh614223/Workmummy> → Code → Download ZIP。
-2. 解压得到 `workbuddy-local-llm-setup` 目录。
-3. 将该目录整体放入 `~/.workbuddy/skills/`（用户级）或 `<项目>/.workbuddy/skills/`（项目级）。
+1. Open <https://github.com/gjh614223/Workmummy> and choose Code → Download ZIP.
+2. Unzip to obtain the `workbuddy-local-llm-setup` directory.
+3. Move that directory into `~/.workbuddy/skills/` (user-level) or `<project>/.workbuddy/skills/` (project-level).
 
-### 途径 3：一键安装脚本
+### Option 3: One-click installer
 
 ```bash
 # macOS / Linux
@@ -44,71 +44,64 @@ curl -fsSL https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.sh
 irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.ps1 | iex
 ```
 
-脚本会自动下载仓库到用户级 Skill 目录。脚本源码见仓库根目录，建议先阅读再执行。
+The script downloads the repository into the user-level Skill directory. Review the script in the repository root before running it.
 
-### 途径 4：项目级共享
+### Option 4: Project-level sharing
 
-把整个目录放进某个项目的 `.workbuddy/skills/`，随仓库分发给协作者。
+Place the directory in a project's `.workbuddy/skills/` folder to share it with collaborators through that repository.
 
-## 快速开始
+## Quick start
 
-安装后，在 WorkBuddy 中直接说：
+After installation, tell WorkBuddy:
 
-- "帮我根据电脑配置部署一个本地大模型"
-- "接入 Ollama 到本地模型"
-- "我的电脑 16GB 内存，推荐能跑的免费模型"
+- "Set up a local LLM based on my computer's hardware."
+- "Connect Ollama as a local model."
+- "Recommend free models that can run on my machine."
 
-Skill 会按顺序执行：硬件检测 → 模型选型 → 确认后部署 → 接入 WorkBuddy → 真实任务验证。**下载模型前会征求你的同意**，不会静默拉取几十 GB 的文件。
+The Skill runs: hardware detection → model selection → deployment after your confirmation → WorkBuddy integration → real-task verification. **It asks for your consent before downloading any model** and never silently pulls multi-gigabyte files.
 
-也可直接运行脚本：
+You can also run the scripts directly:
 
 ```bash
 python scripts/detect_hardware.py --json -o hardware.json
-python scripts/recommend_model.py --hardware hardware.json --use chinese
-python scripts/verify_ollama.py --model <你的模型名>   # 用 ollama list 输出的实际 tag 替换
+python scripts/recommend_model.py --hardware hardware.json --use general
+python scripts/verify_ollama.py --model <your-model-tag>
 ```
 
-模型名必须与 `ollama list` 输出的 tag **完全一致**（含冒号与版本后缀）。脚本仅依赖 Python 3 标准库，无需安装第三方包。
+Replace `<your-model-tag>` with the exact tag shown by `ollama list`. Model names must match that tag **exactly**, including the colon and version suffix. The scripts use only the Python 3 standard library, with no third-party packages required.
 
-## 实测验证（2026-11-29，Windows 10）
+## Model selection notes
 
-以下为本机真实执行结果，非理论推演：
+- For WorkBuddy Agent features, prefer models that support **tool calling**; without it the model degrades to plain chat.
+- Very small models (1B or less) can load successfully yet produce unstable output. Use **4B or above** for real work.
+- When VRAM is insufficient, Ollama offloads part of the model to system memory. This runs larger models but is significantly slower. Check `ollama ps` for the actual CPU/GPU split.
+- Memory figures are estimates for Q4 quantization at roughly 8k context; verify against `ollama ps`.
 
-| 验证项 | 结果 | 证据 |
-|---|---|---|
-| 硬件检测 | 通过 | 识别 i7-9750H / 15.9 GB 内存 / AMD Radeon Pro 5300M 4 GB 显存 |
-| 模型自下载 | 通过 | `ollama pull qwen3:0.6b`（522 MB）约 2 分钟完成，SHA256 校验通过 |
-| 本地部署 | 通过 | 模型以 100% GPU 加载（926 MB / 4096 上下文） |
-| OpenAI 兼容推理 | 通过 | `qwen3:4b-thinking-16k` 返回完整中文回答，`/v1/models` 正常 |
-| 极小模型限制 | 已记录 | `qwen3:0.6b` 触发 `token repeat limit`（500），属模型质量问题，非部署故障；验证脚本已能自动区分 |
-
-**结论**：下载与本地部署链路完全可用。极小模型（≤1B）仅作"能跑通"的最低门槛验证，实际使用建议 **4B 及以上**。
-
-## 目录结构
+## Project structure
 
 ```
 workbuddy-local-llm-setup/
-├── SKILL.md                      # Skill 入口与工作流
+├── SKILL.md                      # Skill entry point and workflow
 ├── scripts/
-│   ├── detect_hardware.py        # 跨平台硬件检测
-│   ├── recommend_model.py        # 按硬件与用途推荐模型
-│   └── verify_ollama.py          # OpenAI 兼容接口验证
+│   ├── detect_hardware.py        # Cross-platform hardware detection
+│   ├── recommend_model.py        # Model recommendation by hardware and use case
+│   └── verify_ollama.py          # OpenAI-compatible endpoint verification
 ├── references/
-│   ├── model_catalog.md          # 模型目录、硬件档位、许可证、MLA 引用
-│   ├── installation.md           # Ollama 安装与环境变量
-│   └── workbuddy_setup.md        # WorkBuddy 接入与排错
-├── install.sh                    # 一键安装（macOS/Linux）
-├── install.ps1                   # 一键安装（Windows）
+│   ├── model_catalog.md          # Model catalog, hardware tiers, licenses, MLA citations
+│   ├── installation.md           # Ollama installation and environment variables
+│   └── workbuddy_setup.md        # WorkBuddy integration and troubleshooting
+├── install.sh                    # One-click installer (macOS/Linux)
+├── install.ps1                   # One-click installer (Windows)
 ├── LICENSE                       # MIT
 └── README.md
 ```
 
-## 事实与免责声明
+## Facts and disclaimers
 
-- WorkBuddy 本地部署能力依据其官方文档；Ollama 硬件与许可证依据公开资料，来源以 MLA 格式列于 `references/model_catalog.md`。
-- 显存/内存数值为估计值，实际以 `ollama ps` 为准。模型名称与许可证可能变化，部署前请核对官方仓库。
-- 「免费可下载」不等于「MIT 许可」。Llama 社区许可与 Gemma 1–3 条款含额外限制，商用前须自行评估。
-- 本 Skill 不上传你的硬件信息、对话内容或任何 API Key。
+- WorkBuddy's local deployment support is based on its official documentation; Ollama hardware and license information is drawn from public sources, with MLA citations in `references/model_catalog.md`.
+- Memory and VRAM figures are estimates; actual usage depends on context length, quantization, and concurrency. Model names and licenses can change—verify against the official repository before deployment.
+- "Free to download" does not mean "MIT licensed." The Llama Community License and Gemma 1–3 terms include additional restrictions; evaluate them before commercial use.
+- This Skill does not transmit your hardware information, conversations, or any API Key.
 
 ## License
 
