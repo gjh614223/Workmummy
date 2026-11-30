@@ -1,16 +1,18 @@
 ---
 name: workmummy
-description: 在本机检测硬件配置（内存、显存、GPU、CPU、磁盘），依据硬件档位从主流免费开源模型中推荐可运行者，通过 Ollama 完成本地部署，并将其接入 WorkBuddy 自定义模型。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型"或需要对本地模型做选型、安装、WorkBuddy 接入与连通性验证时使用本技能。Workmummy。
+description: 把本机变成离线可用的本地大模型服务并接入 WorkBuddy，同时提供模型的全生命周期管理——随时下载官方库最新版本、检测并更新到新版本、卸载模型、一键体检并自动配置个人电脑（检测硬件、修复模型目录、选型、部署、写入 WorkBuddy 配置）、本地网页管理面板、以及 Workmummy 自身的版本更新与卸载。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型""下载最新模型""更新模型""卸载模型""管理本地模型""打开模型面板""更新 Workmummy""卸载 Workmummy"等需求时使用本技能。
 agent_created: true
-version: 1.0.0
+version: 1.1.0
 license: MIT
 ---
 
-# Workmummy — WorkBuddy 本地大模型部署助手
+# Workmummy — WorkBuddy 本地大模型插件
 
 ## 概述
 
-把一台普通电脑变成可离线运行、零 Token 费用的本地大模型服务，并接入 WorkBuddy 作为自定义模型底座。核心链路为：硬件检测 → 模型选型 → Ollama 部署 → WorkBuddy 接入 → 真实任务验证。
+把一台普通电脑变成可离线运行、零 Token 费用的本地大模型服务，并接入 WorkBuddy 作为自定义模型底座。除首次部署外，本技能还负责模型的全生命周期：**下载官方库最新版本 → 检测并更新到新版本 → 卸载清理**，以及**一键体检并自动配置个人电脑**，并提供**本地网页管理面板**与**技能自身的更新与卸载**。
+
+核心链路为：体检 → 硬件检测 → 模型选型 → Ollama 部署 → WorkBuddy 接入 → 真实任务验证 → 日常版本管理。
 
 本技能只推荐**免费、可本地运行**的开源/开放权重模型。模型许可证并非统一为 MIT：脚本与本技能代码采用 MIT，模型自身许可证逐项标注于 `references/model_catalog.md`，部署前须向用户如实说明。
 
@@ -19,14 +21,31 @@ license: MIT
 - WorkBuddy 官方支持通过 Ollama 本地部署接入自定义模型，Ollama 默认监听 `11434` 端口并提供兼容 OpenAI 协议的接口。此为官方文档所述事实。
 - 数据不出本机、内网合规、离线可用、零 API 费用是官方列出的适用场景。
 - 若用户追求最强能力且本机硬件不足，应如实告知本地模型的规模上限，不夸大效果。
+- "最新版本"的判定基于 Ollama 官方模型库页面公布的发布时间与本地 manifest 摘要比对（见步骤 7），属工程判定而非官方版本号承诺；自定义模型不在官方库中，只能标记为"无法比对"。
+
+## 三种使用入口
+
+| 入口 | 场景 | 触发方式 |
+|---|---|---|
+| 对话 | 一次性部署、排错、问答 | 在 WorkBuddy 对话里说"根据我的电脑配置部署本地大模型"等自然语言 |
+| 命令行 | 批处理、自动化、脚本编排 | `workmummy <子命令>`（安装器生成入口，见 `bin/`） |
+| 本地面板 | 日常管理、图形化下载与卸载 | `workmummy panel`，浏览器访问 `http://127.0.0.1:8777/` |
+
+三者共用同一套脚本，能力等价。面板只监听 `127.0.0.1`，不对外提供服务。
 
 ## 工作流
 
-按顺序执行，每步完成后再进入下一步。每步的产物作为下一步输入。
+### 步骤 0：体检（所有操作的统一入口）
+
+```bash
+python scripts/auto_setup.py --check-only
+```
+
+一次性给出：Python 版本、Ollama 是否安装与服务可达性、模型目录与 manifest 是否一致、WorkBuddy 已有模型配置数量、硬件概览。每项都给出"是/否 + 结论 + 修复动作"。
+
+**先体检再动手。** 任何写操作前必须先跑这一步，并如实转述结论；不要在未体检的情况下直接假设环境正常。
 
 ### 步骤 1：检测硬件
-
-运行硬件检测脚本，输出结构化 JSON 与人可读摘要：
 
 ```bash
 python scripts/detect_hardware.py
@@ -42,7 +61,7 @@ python scripts/detect_hardware.py
 python scripts/recommend_model.py --hardware hardware.json
 ```
 
-- 推荐逻辑基于显存/统一内存档位，并参考 `references/model_catalog.md` 的硬件对照表。
+- 推荐逻辑基于显存/统一内存双预算（全显存快档 / 显存+内存混合档），并参考 `references/model_catalog.md` 的硬件对照表。
 - 输出：首选模型、备选模型、Ollama 拉取命令、预期可运行的量化级别、许可证标注、风险提示。
 - 询问用户用途偏好（中文对话 / 代码 / 数学推理 / 多模态识图 / 极致轻量），据此在同等硬件档位内调整推荐。
 - **必须**把每个候选模型的许可证如实告知用户，并说明"开放权重 ≠ 开源"，Apache 2.0 / MIT 与其他社区条款的区别。
@@ -65,11 +84,18 @@ python scripts/verify_ollama.py --model <模型名>
 
 - 检查 `http://127.0.0.1:11434/v1/models` 是否返回模型列表（OpenAI 兼容端点）。
 - 发起一次最小 chat 请求确认推理可用。
+- 脚本已处理 Ollama 的隐式 `:latest` 标签（`my-model` 与 `my-model:latest` 等价），并区分四类故障：`model_quality`、`load_timeout`、`service_unreachable`、`http_error`。
 - 输出 `ollama ps` 判读方式：`100% GPU` 为全显存，`100% CPU` 为纯内存，混合为部分卸载。
 
 ### 步骤 5：接入 WorkBuddy
 
-按 `references/workbuddy_setup.md` 执行。要点（官方事实）：
+可一键完成：
+
+```bash
+python scripts/auto_setup.py --connect --yes
+```
+
+或按 `references/workbuddy_setup.md` 手动配置。要点（官方事实）：
 
 - 入口：设置 → 模型 → 自定义模型 → 添加模型；或在对话模型选择器点"配置自定义模型"。
 - 供应商选 **Ollama**；接口地址填 `http://127.0.0.1:11434/v1`（须以 `/v1` 结尾）。
@@ -84,13 +110,62 @@ python scripts/verify_ollama.py --model <模型名>
 - 不用"你好"这类短提示验收。用一次需要读取本地文件或调用工具的任务，观察工具调用循环是否跑通。
 - 若出现无输出、400/404、上下文截断，按 `references/workbuddy_setup.md` 的排错清单逐项检查。
 
+### 步骤 7：模型版本管理（下载最新 / 更新 / 卸载）
+
+```bash
+python scripts/manage_models.py list                    # 本机已安装模型 + manifest 状态
+python scripts/manage_models.py discover                # 官方库可下载的模型家族
+python scripts/manage_models.py tags qwen3              # 某模型全部可用 tag（体积、发布时间）
+python scripts/manage_models.py latest qwen3            # 选"最新"的一个 tag
+python scripts/manage_models.py check --all             # 检查全部本地模型是否有新版本
+python scripts/manage_models.py pull qwen3 --latest --yes
+python scripts/manage_models.py update --all --yes      # 有更新的自动重下
+python scripts/manage_models.py remove qwen3:8b --yes   # 卸载模型
+```
+
+- **最新版本判定**：从 `https://ollama.com/library/<model>/tags` 取全部 tag 的发布时间与体积；先排除量化与衍生变体（`-q4_K_M`/`-fp16`/`-instruct`/`-thinking`/日期快照如 `-2507`），再优先取官方标注 `latest` 的 tag（官方对该家族的推荐版本）；没有该标记时取发布时间最近的一组，同组内按参数量取最大并标记为"存在歧义"。官方库对同一家族的发布时间粒度很粗（常统一显示 "1 year ago"），因此不得声称"按发布时间精确排序"。
+- **是否已更新判定**：取本地 manifest 文件的 SHA-256，与官方 registry `https://registry.ollama.ai/v2/library/<model>/manifests/<tag>` 返回的 manifest 字节 SHA-256 比对，两者一致即为"已是最新"。本地 manifest 缺失时在 Ollama 0.40.x 位于 `models/manifests-v2/ollama.com/library/<name>/<tag>`，旧版本位于 `models/manifests/registry.ollama.ai/library/<name>/<tag>`。
+- 自定义模型（非官方库命名空间）无法比对，如实标记为"无法比对 / 非官方库模型"，不要猜测。
+- 破坏性操作（`remove`、覆盖式 `update`、`pull`）必须带 `--yes`；脚本在缺少 `--yes` 时只输出待确认清单并以退出码 10 结束。
+
+### 步骤 8：本地管理面板
+
+```bash
+python scripts/panel.py            # 启动并自动打开浏览器
+```
+
+面板功能：环境状态总览、本地模型列表（含"是否有新版本"标记）、按模型名查询可用版本并下载最新、卸载模型、检查全部模型更新、一键体检并接入、查看技能自身版本。仅监听 `127.0.0.1`，默认端口 8777（`--port` 可改）。面板中的下载与卸载操作会在后台执行，输出实时显示在"任务输出"区。
+
+### 步骤 9：技能自身更新与卸载
+
+```bash
+python scripts/self_update.py version        # 本地与远端版本
+python scripts/self_update.py check          # 只检查，退出码 10 表示有新版本
+python scripts/self_update.py update --yes   # 更新到最新版（覆盖前自动备份到 .backup/）
+python scripts/self_update.py uninstall --yes # 卸载技能本身
+python scripts/installer.py status            # 安装状态
+```
+
+- 自更新从 GitHub 仓库 `gjh614223/Workmummy` 的 `main` 分支拉取，替换前把被覆盖文件备份到技能目录的 `.backup/<时间戳>/`。
+- 卸载默认**保留**已下载的模型权重（模型归 Ollama 管理），只删除技能目录、命令行入口、PATH 条目与卸载项。
+- Windows 下安装器会注册「应用和功能」中的卸载项，可在系统设置里直接卸载。
+
 ## 资源
 
 ### scripts/
 
+- `auto_setup.py`：体检 + 修复模型目录 + 选型 + 部署 + 写入 WorkBuddy 配置 + 验证，`--check-only` 只读。
 - `detect_hardware.py`：跨平台硬件检测，输出 JSON 与摘要。
 - `recommend_model.py`：按硬件档位与用途推荐模型，输出命令与许可证。
-- `verify_ollama.py`：验证 Ollama OpenAI 兼容接口与推理。
+- `verify_ollama.py`：验证 Ollama OpenAI 兼容接口与推理，区分四类故障。
+- `manage_models.py`：模型仓库管理——列表、发现最新版本、检查更新、下载、卸载。
+- `panel.py`：本地网页管理面板（仅监听 127.0.0.1）。
+- `self_update.py`：技能自身的版本检查、更新与卸载。
+- `installer.py`：安装 / 卸载 / 状态查询，跨平台。
+
+### bin/
+
+- `workmummy`、`workmummy.cmd`：命令行入口，把子命令转发到上述脚本。
 
 ### references/
 
@@ -101,6 +176,8 @@ python scripts/verify_ollama.py --model <模型名>
 ## 重要约束
 
 - 下载模型前必须获得用户同意；不得静默拉取大模型。
-- 不虚构模型名、显存数值或许可证；不确定时明确说"不确定，请核对官方仓库"。
+- 卸载模型会删除本地权重文件，执行前必须明确告知并取得确认。
+- 不虚构模型名、显存数值、版本号或许可证；不确定时明确说"不确定，请核对官方仓库"。
+- 修改任何文件（模型目录、models.json、技能自身文件）前先备份，并如实告知备份位置。
 - 不外传用户的硬件信息、对话内容或任何 API Key。
 - 引用外部事实须标注来源；MLA 格式见 `references/model_catalog.md` 末尾。

@@ -85,6 +85,30 @@ con.close()
 
 Ollama 会把不带标签的模型名解析为 `:latest`。因此 `my-model` 与 `my-model:latest` 指向同一模型，两者均可正常调用。WorkBuddy 自定义模型中的模型名可以只写主名，但**填错主名仍会失败**。
 
+## 3.3 清单文件的两种存放位置（版本比对的前提）
+
+同一个模型目录（`<models-dir>`）下，Ollama 的清单文件存在两种布局：
+
+```
+<models-dir>/manifests-v2/ollama.com/library/<name>/<tag>      ← 0.40.x 起使用
+<models-dir>/manifests/registry.ollama.ai/library/<name>/<tag>  ← 旧版本使用
+```
+
+**实测（2026-11-30，本机 Ollama 0.40.19）**：13 个已安装模型中，12 个只有 `manifests-v2` 布局的清单，`qwen3:0.6b` 与 `qwen3.5:4b` 两个模型同时存在两种布局。检查模型是否"有清单"时**必须同时检查两个路径**，只看其中一个会漏判。
+
+清单文件内容是 OCI manifest JSON，其字节的 SHA-256 即镜像摘要，可直接与官方 registry 返回的 manifest 字节摘要比对，用于判断"是否有新版本"：
+
+```bash
+# 本地摘要
+sha256sum "$HOME/.ollama/models/manifests-v2/ollama.com/library/qwen3/0.6b"
+
+# 远端摘要（registry 不返回 docker-content-digest 头，需自行计算响应体摘要）
+curl -s -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+  https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b | sha256sum
+```
+
+两者一致即表示本地副本与官方发布的 manifest 逐字节相同。`scripts/manage_models.py` 已封装该逻辑，自定义模型不在官方库中，会如实标记为"无法比对"。
+
 ## 4. 常见问题
 
 | 现象 | 可能原因 | 处理 |
@@ -95,6 +119,21 @@ Ollama 会把不带标签的模型名解析为 `:latest`。因此 `my-model` 与
 | 显存不足 | 模型超过显存容量 | 换 Q3/Q4 量化、缩短上下文、关闭并发，或接受部分卸载到内存 |
 | Windows AMD 显卡异常 | ROCm 在部分 RX 6000 卡不稳定 | 使用 Vulkan 回退；必要时设 `GGML_VK_VISIBLE_DEVICES` 指定独显索引 |
 | 代理环境拉取失败 | 代理证书未安装为系统证书 | 安装代理根证书，仅设置 `HTTPS_PROXY` |
+| 版本检查显示"无法比对" | 模型不在官方库（改名或自建） | 属预期行为，非故障 |
+
+## 4.1 Workmummy 自身的安装与卸载
+
+| 动作 | 命令 |
+|---|---|
+| 安装（macOS/Linux） | `bash install.sh` 或 `curl -fsSL https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.sh \| bash` |
+| 安装（Windows） | `.\install.ps1` 或 `irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.ps1 \| iex` |
+| 从本地源码安装 | `bash install.sh --local` / `.\install.ps1 -Local` |
+| 查看安装状态 | `python scripts/installer.py status` |
+| 卸载 | `bash uninstall.sh --yes` / `.\uninstall.ps1 -Yes` |
+
+安装器做四件事：把技能复制到 `~/.workbuddy/skills/workmummy`；生成命令行入口（POSIX 为 `~/.local/bin/workmummy`，Windows 为 `%LOCALAPPDATA%\Workmummy\workmummy.cmd`）；在 Windows 上把该目录加入用户 `PATH` 并注册「应用和功能」卸载项；写安装记录到 `~/.workbuddy/workmummy/install-record.json`。
+
+**卸载默认保留已下载的模型权重**——模型由 Ollama 管理，不属于本技能；需要清理时单独执行 `ollama rm <模型名>`。
 
 ## 5. 来源（MLA 格式）
 

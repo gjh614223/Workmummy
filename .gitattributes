@@ -1,0 +1,7 @@
+# 保持脚本在各自平台上的换行风格
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf

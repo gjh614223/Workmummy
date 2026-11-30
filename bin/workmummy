@@ -1,0 +1,138 @@
+#!/bin/sh
+# Workmummy — WorkBuddy 本地大模型管理工具（命令行入口）
+# 职责：定位自身所在的技能根目录（bin/ 的上一级），再把子命令转发给
+#       scripts/ 下的 Python 脚本。业务逻辑一律由 Python 脚本承担。
+set -u
+
+usage() {
+    cat <<'EOF'
+Workmummy — WorkBuddy 本地大模型管理工具
+
+用法: workmummy <命令> [参数...]
+
+命令:
+  setup             一键自动配置本机（检测硬件→选型→部署→写入 WorkBuddy）
+  doctor            仅体检，不做任何修改
+  models            模型仓库管理（list/tags/latest/pull/update/remove）
+  panel             打开本地管理面板（浏览器）
+  update            更新 Workmummy 技能自身到最新版
+  check-update      检查是否有新版本
+  version           显示版本
+  uninstall         卸载本技能（默认保留已下载的模型）
+
+说明:
+  命令行仅供手动 / 自动化场景使用。在 WorkBuddy 对话里直接说
+  「部署本地大模型」「根据电脑配置推荐模型」等自然语言，也会触发
+  完全相同的一套流程。
+
+示例:
+  workmummy models list
+  workmummy models latest qwen3
+  workmummy models pull qwen3:8b
+  workmummy models update
+  workmummy setup --use general
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# 1. 定位技能根目录：$0 所在 bin/ 目录的上一级
+#    CDPATH= 防止 cd 在设置了 CDPATH 时把路径打印到 stdout 污染 pwd 结果。
+# ---------------------------------------------------------------------------
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || {
+    echo "错误: 无法定位 workmummy 自身所在目录 (脚本路径: $0)" >&2
+    exit 1
+}
+SKILL_ROOT=$(dirname -- "$SCRIPT_DIR") || {
+    echo "错误: 无法由 bin 目录推导技能根目录: $SCRIPT_DIR" >&2
+    exit 1
+}
+SCRIPTS_DIR="$SKILL_ROOT/scripts"
+
+if [ ! -d "$SCRIPTS_DIR" ]; then
+    echo "错误: 找不到技能根目录或 scripts 目录" >&2
+    echo "  尝试的 bin 目录  : $SCRIPT_DIR" >&2
+    echo "  尝试的技能根目录: $SKILL_ROOT" >&2
+    echo "  尝试的 scripts  : $SCRIPTS_DIR" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 2. 查找可用的 Python 解释器
+#    依次尝试 python3 / python / py -3（后者主要面向 Windows）。
+#    用 -c 'pass' 实际启动解释器验证，而非仅做 PATH 存在性检查。
+# ---------------------------------------------------------------------------
+PY_CMD=""
+PY_FLAVOR=""        # "" = 直接调用 PY_CMD；"py3" = 用 py -3
+find_python() {
+    if python3 -c 'pass' >/dev/null 2>&1; then
+        PY_CMD=python3; PY_FLAVOR=direct; return 0
+    fi
+    if python -c 'pass' >/dev/null 2>&1; then
+        PY_CMD=python; PY_FLAVOR=direct; return 0
+    fi
+    if py -3 -c 'pass' >/dev/null 2>&1; then
+        PY_CMD=py; PY_FLAVOR=py3; return 0
+    fi
+    return 1
+}
+
+# 统一执行入口；"$@" 为目标脚本路径及其全部参数
+python_run() {
+    if [ "$PY_FLAVOR" = py3 ]; then
+        py -3 "$@"
+    else
+        "$PY_CMD" "$@"
+    fi
+}
+
+if ! find_python; then
+    echo "错误: 找不到可用的 Python 解释器" >&2
+    echo "  已尝试: python3, python, py -3" >&2
+    echo "  请安装 Python 3 并确保可在 PATH 中调用" >&2
+    exit 127
+fi
+
+# ---------------------------------------------------------------------------
+# 3. 解析子命令
+#    set -- <前置参数> "$@" 在固定参数之后原样保留用户传入的全部剩余参数。
+# ---------------------------------------------------------------------------
+if [ "$#" -eq 0 ]; then
+    usage
+    exit 0
+fi
+
+cmd=$1
+shift
+
+script=""
+case "$cmd" in
+    setup)        script="$SCRIPTS_DIR/auto_setup.py" ;;
+    doctor)       script="$SCRIPTS_DIR/auto_setup.py";   set -- --check-only "$@" ;;
+    models)       script="$SCRIPTS_DIR/manage_models.py" ;;
+    panel)        script="$SCRIPTS_DIR/panel.py" ;;
+    update)       script="$SCRIPTS_DIR/self_update.py";  set -- update "$@" ;;
+    check-update) script="$SCRIPTS_DIR/self_update.py";  set -- check "$@" ;;
+    version)      script="$SCRIPTS_DIR/self_update.py";  set -- version "$@" ;;
+    uninstall)    script="$SCRIPTS_DIR/self_update.py";  set -- uninstall "$@" ;;
+    help|-h|--help)
+        usage
+        exit 0
+        ;;
+    *)
+        echo "错误: 未知子命令 '$cmd'" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
+
+if [ ! -f "$script" ]; then
+    echo "错误: 找不到目标脚本: $script" >&2
+    echo "  技能根目录  : $SKILL_ROOT" >&2
+    echo "  scripts 目录: $SCRIPTS_DIR" >&2
+    exit 1
+fi
+
+# 直接调用（不用 exec），显式捕获并透传退出码
+python_run "$script" "$@"
+rc=$?
+exit $rc
