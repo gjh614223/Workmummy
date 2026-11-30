@@ -653,8 +653,24 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
     if not args.yes:
         return {"model": ref, "confirm_required": True,
                 "hint": "加 --yes 真正卸载该模型（会删除本地权重文件）"}
+    # 先把模型从内存里卸下来：Ollama 进程会持有权重文件的句柄，
+    # Windows 上不先 stop 的话 ollama rm 会因 "Access is denied" 失败，
+    # 结果是模型条目已删、blob 权重却残留成孤儿文件。
+    stop_code, stop_out = ollama_cli(["stop", ref], capture=True)
     code, out = ollama_cli(["rm", ref], capture=True)
-    return {"model": ref, "removed": code == 0, "exit_code": code, "output": out}
+    result: dict[str, Any] = {"model": ref, "removed": code == 0,
+                               "exit_code": code, "output": out}
+    if stop_code == 0:
+        result["stopped_first"] = True
+    if code != 0:
+        lowered = out.lower()
+        if ("access is denied" in lowered or "being used" in lowered
+                or "permission" in lowered or "resource busy" in lowered):
+            result["hint"] = (
+                "权重文件仍被占用。请完全退出 Ollama（Windows 托盘 / macOS 菜单栏）"
+                "后重试；若模型条目已消失但磁盘没释放，需要手动删除残留的 "
+                "sha256-* blob 文件。")
+    return result
 
 
 # --------------------------------------------------------------------------

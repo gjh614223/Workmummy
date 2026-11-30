@@ -126,6 +126,40 @@ def _run_script_task(task_id: str, script: Path, args: list[str]) -> None:
         _finish(task_id, "error")
 
 
+def _run_ollama_sequence(task_id: str, commands: list[list[str]],
+                         critical_index: int = -1) -> None:
+    """依次执行多条 ollama 命令（例如先 stop 再 rm）。
+
+    必须顺序执行：并发跑会让 rm 先于 stop 落地，文件占用问题依旧。
+    critical_index 之前的命令失败不算整体失败。
+    """
+    exe = manage_models.find_ollama_exe()
+    if not exe:
+        _append(task_id, "找不到 ollama 可执行文件。")
+        _append(task_id, "请确认 Ollama 已安装；Windows 桌面版默认位于 "
+                         "%LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe。")
+        _finish(task_id, "error")
+        return
+    failed = False
+    for index, args in enumerate(commands):
+        _append(task_id, f"$ ollama {' '.join(args)}")
+        try:
+            proc = subprocess.run([exe, *args], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=900)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _append(task_id, f"执行失败: {exc}")
+            if index >= critical_index:
+                failed = True
+            continue
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if out:
+            _append(task_id, out)
+        _append(task_id, f"退出码 {proc.returncode}")
+        if proc.returncode != 0 and index >= critical_index:
+            failed = True
+    _finish(task_id, "error" if failed else "done")
+
+
 # --------------------------------------------------------------------------
 # 数据聚合
 # --------------------------------------------------------------------------
@@ -498,8 +532,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"error": "缺少 model"}, 400)
                     return
                 task_id = _new_task(f"卸载 {model}")
-                threading.Thread(target=_run_ollama_task,
-                                 args=(task_id, ["rm", model]), daemon=True).start()
+                # 先 stop 再 rm：Ollama 持有权重文件句柄时不先卸载，
+                # Windows 上 rm 会因文件占用而失败。stop 失败不算整体失败。
+                threading.Thread(target=_run_ollama_sequence,
+                                 args=(task_id, [["stop", model], ["rm", model]]),
+                                 kwargs={"critical_index": 1}, daemon=True).start()
                 self._json({"task": task_id})
             elif path == "/api/update":
                 if not model:

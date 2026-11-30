@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.1.2 · Skill code licensed under MIT · Last verified 30 November 2026**
+**Version 1.1.3 · Skill code licensed under MIT · Last verified 30 November 2026**
 
 ---
 
@@ -328,6 +328,8 @@ ollama rm qwen3:8b          # remove a model and reclaim disk space
 ollama stop qwen3:8b        # unload a model from memory
 ```
 
+`workmummy models remove {model} --yes` runs `ollama stop` first and then `ollama rm`. The order matters: the Ollama process keeps a handle on the weight file of any model it has loaded, and on Windows the removal then fails with `Access is denied`. The result is a half-removed model — the entry disappears from `ollama list` while the `sha256-*` blob is still on disk. Stopping first releases the handle and the removal completes. If a removal ever fails this way, quit Ollama completely (Windows tray icon, macOS menu bar) and run it again; a blob left behind after the model is gone can be deleted manually from the blobs directory.
+
 Models are stored in the user home directory by default. To relocate them, set the `OLLAMA_MODELS` environment variable and restart Ollama — but note that on Windows the desktop app overrides that variable with the value stored in its own database, as described in section 6.1. To use a proxy for downloads, set `HTTPS_PROXY`; Ollama uses HTTPS for model pulls, and setting `HTTP_PROXY` may disrupt client connections.
 
 ### 6.5 If the model does not fit in VRAM
@@ -435,6 +437,7 @@ workmummy/
 | Model name rejected although `ollama list` shows a similar name | Ollama resolves an implicit `:latest` tag, so `my-model` and `my-model:latest` both work; a wrong base name still fails. |
 | "Cannot be compared" in the update check | The model is not in the official library | Renamed or hand-built models cannot be version-checked; this is expected |
 | The panel will not start | The port is occupied | Start it with `python scripts/panel.py --port 9000` |
+| Removing a model reports `Access is denied` | Ollama still holds the weight file of a loaded model | Workmummy stops the model first; if it still fails, quit Ollama completely (Windows tray / macOS menu bar) and retry. The `sha256-*` blob may need to be deleted by hand |
 | `install.ps1` fails with `unexpected token` or shows mojibake | The file was saved as UTF-8 **without** a BOM, so Windows PowerShell 5.1 decoded it as ANSI and broke the parser | Keep the BOM. The files in this repository are stored as UTF-8 with BOM and CRLF; re-download them rather than re-saving them by hand |
 | The installer claims Python is missing although Python is installed | The inline probe passed a double-quoted format string to Python; PowerShell strips those quotes and the snippet fails to parse | The bundled installer probes the version without quotes and skips the Microsoft Store alias |
 | The update check reports the remote version as unknown | No route to GitHub | Workmummy tries the proxy from `--proxy`, then `HTTPS_PROXY`/`HTTP_PROXY`, then the Windows system proxy, then a direct connection. Pass one explicitly with `python scripts/self_update.py check --proxy http://127.0.0.1:7890` |
