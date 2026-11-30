@@ -1,4 +1,4 @@
-# WorkBuddy Local LLM Setup
+# Workmummy — WorkBuddy Local LLM Setup
 
 **Version 1.0.0 · Skill code licensed under MIT · Last verified 29 November 2026**
 
@@ -31,33 +31,33 @@ Three properties follow from the local deployment architecture. First, conversat
 
 ## 3. Obtaining and Installing the Skill Package (the Attachment)
 
-This section explains how to obtain the skill files and place them where WorkBuddy loads them. The package is a ZIP archive named `workbuddy-local-llm-setup.zip`; it contains 12 files and preserves the directory structure shown in section 8.
+This section explains how to obtain the skill files and place them where WorkBuddy loads them. The package is a ZIP archive named `workmummy.zip`; it contains 12 files and preserves the directory structure shown in section 8.
 
 ### 3.1 Option A — Install from the ZIP attachment (offline, no Git required)
 
-1. Obtain the ZIP file `workbuddy-local-llm-setup.zip` from the distribution channel provided with this documentation.
-2. Extract the archive with Windows Explorer, macOS Archive Utility, or `unzip`. The extracted top-level folder must be `workbuddy-local-llm-setup`; it must contain `SKILL.md` at its root. If extraction produces an extra nested folder, move the inner folder up so that `SKILL.md` sits directly inside `workbuddy-local-llm-setup`.
-3. Copy the entire `workbuddy-local-llm-setup` folder into the user-level skill directory:
+1. Obtain the ZIP file `workmummy.zip` from the distribution channel provided with this documentation.
+2. Extract the archive with Windows Explorer, macOS Archive Utility, or `unzip`. The extracted top-level folder must be `workmummy`; it must contain `SKILL.md` at its root. If extraction produces an extra nested folder, move the inner folder up so that `SKILL.md` sits directly inside `workmummy`.
+3. Copy the entire `workmummy` folder into the user-level skill directory:
 
    ```bash
    # macOS / Linux
-   cp -R workbuddy-local-llm-setup ~/.workbuddy/skills/
+   cp -R workmummy ~/.workbuddy/skills/
    ```
 
    ```powershell
    # Windows PowerShell
-   Copy-Item -Recurse workbuddy-local-llm-setup "$env:USERPROFILE\.workbuddy\skills\"
+   Copy-Item -Recurse workmummy "$env:USERPROFILE\.workbuddy\skills\"
    ```
 
-4. Restart the WorkBuddy client so that the skill list is refreshed.
+4. Refresh the skill list: start a new task, and fully restart the WorkBuddy client including the tray process if the skill does not appear. See section 3.4 for details.
 5. Confirm installation by checking that the following path exists and contains `SKILL.md`:
 
    ```bash
    # macOS / Linux
-   ls ~/.workbuddy/skills/workbuddy-local-llm-setup/SKILL.md
+   ls ~/.workbuddy/skills/workmummy/SKILL.md
 
    # Windows PowerShell
-   Test-Path "$env:USERPROFILE\.workbuddy\skills\workbuddy-local-llm-setup\SKILL.md"
+   Test-Path "$env:USERPROFILE\.workbuddy\skills\workmummy\SKILL.md"
    ```
 
 To share the skill within a single project instead of across all projects, place the folder in `<project>/.workbuddy/skills/` and commit it to that project's repository.
@@ -66,12 +66,12 @@ To share the skill within a single project instead of across all projects, place
 
 ```bash
 # macOS / Linux
-git clone https://github.com/gjh614223/Workmummy.git ~/.workbuddy/skills/workbuddy-local-llm-setup
+git clone https://github.com/gjh614223/Workmummy.git ~/.workbuddy/skills/workmummy
 ```
 
 ```powershell
 # Windows PowerShell
-git clone https://github.com/gjh614223/Workmummy.git "$env:USERPROFILE\.workbuddy\skills\workbuddy-local-llm-setup"
+git clone https://github.com/gjh614223/Workmummy.git "$env:USERPROFILE\.workbuddy\skills\workmummy"
 ```
 
 Note that repository names on GitHub are case-sensitive in raw-file URLs. Use the exact spelling `Workmummy` with an uppercase first letter.
@@ -89,6 +89,18 @@ irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.ps1 | iex
 ```
 
 The script downloads the repository archive into the user-level skill directory. Review the script source in the repository root before executing it; piping a remote script into a shell executes code from the network.
+
+### 3.4 Activation — does WorkBuddy need to be closed?
+
+| Question | Answer |
+|---|---|
+| Does the file copy alone make the skill available? | The files must land in a directory WorkBuddy scans — `~/.workbuddy/skills/<skill-name>/` for user-wide availability, or `<project>/.workbuddy/skills/<skill-name>/` for a single project. A ZIP that is merely downloaded to the Downloads folder is not loaded. |
+| Must the folder name match the skill name? | Yes. The `name` field in the `SKILL.md` frontmatter must equal the folder name, otherwise the loader cannot resolve the entry. For this skill both are `workmummy`. |
+| Is a full client restart required? | Recommended but not always mandatory. WorkBuddy scans the skill directory when a task starts, so starting a **new task** is usually sufficient for the skill to appear and be callable. |
+| What still requires a full restart? | Enabling or disabling a skill, and replacing an already-loaded skill's files, take effect for newly started conversations. A skill already loaded into the running conversation remains usable in that conversation, but a full exit — including the tray process — followed by a relaunch forces a clean rescan and is the reliable option when the change must be visible immediately. |
+| How to exit completely on Windows? | Close the window, then right-click the WorkBuddy tray icon and choose *Quit* / *Exit*. Confirm that no `WorkBuddy.exe` process remains in Task Manager. Relaunch from the Start menu or the desktop shortcut. |
+
+**Recommended sequence for a first installation.** (1) Copy the folder into the skill directory. (2) Open the Skills panel via the left sidebar *Experts · Skills · Connectors* → *Skills* tab and confirm `workmummy` appears under *Installed*. (3) Start a **new task** and verify the skill is listed as available. (4) If it does not appear, fully exit the client including the tray process, relaunch, and open a new task.
 
 ---
 
@@ -278,7 +290,7 @@ All scripts are in `scripts/` and require only Python 3.
 ## 8. Project Structure
 
 ```
-workbuddy-local-llm-setup/
+workmummy/
 ├── SKILL.md                      # Skill entry point and workflow
 ├── scripts/
 │   ├── detect_hardware.py        # Cross-platform hardware detection

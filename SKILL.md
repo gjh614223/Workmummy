@@ -1,12 +1,12 @@
 ---
-name: workbuddy-local-llm-setup
-description: 在本机检测硬件配置（内存、显存、GPU、CPU、磁盘），依据硬件档位从主流免费开源模型中推荐可运行者，通过 Ollama 完成本地部署，并将其接入 WorkBuddy 自定义模型。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型"或需要对本地模型做选型、安装、WorkBuddy 接入与连通性验证时使用本技能。
+name: workmummy
+description: 在本机检测硬件配置（内存、显存、GPU、CPU、磁盘），依据硬件档位从主流免费开源模型中推荐可运行者，通过 Ollama 完成本地部署，并将其接入 WorkBuddy 自定义模型。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型"或需要对本地模型做选型、安装、WorkBuddy 接入与连通性验证时使用本技能。Workmummy。
 agent_created: true
 version: 1.0.0
 license: MIT
 ---
 
-# WorkBuddy 本地大模型部署助手
+# Workmummy — WorkBuddy 本地大模型部署助手
 
 ## 概述
 

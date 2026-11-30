@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# One-click installer for workbuddy-local-llm-setup (macOS / Linux)
+# One-click installer for workmummy (macOS / Linux)
 # Usage: curl -fsSL https://raw.githubusercontent.com/gjh614223/Workmummy/main/install.sh | bash
 set -euo pipefail
 
 REPO="gjh614223/Workmummy"
-SKILL_NAME="workbuddy-local-llm-setup"
+SKILL_NAME="workmummy"
 SKILLS_DIR="${HOME}/.workbuddy/skills"
 TARGET="${SKILLS_DIR}/${SKILL_NAME}"
 TMP_DIR="$(mktemp -d)"
