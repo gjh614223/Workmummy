@@ -36,7 +36,20 @@ from typing import Any
 REGISTRY = "https://registry.ollama.ai"
 LIBRARY = "https://ollama.com"
 MANIFEST_ACCEPT = "application/vnd.docker.distribution.manifest.v2+json"
-USER_AGENT = "Workmummy/1.1.0 (+https://github.com/gjh614223/Workmummy)"
+
+
+def plugin_version() -> str:
+    """读取技能版本号（VERSION 文件），用于 User-Agent 等标识。"""
+    version_file = Path(__file__).resolve().parent.parent / "VERSION"
+    try:
+        if version_file.exists():
+            return version_file.read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        pass
+    return "0.0.0"
+
+
+USER_AGENT = f"Workmummy/{plugin_version()} (+https://github.com/gjh614223/Workmummy)"
 
 # 量化 / 衍生变体：这些 tag 与主 tag 是同一模型的不同构建，不是"新版本"
 EXCLUDE_TOKENS = {
@@ -55,6 +68,65 @@ AGE_UNITS = {
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
+def wininet_proxy() -> str | None:
+    """读取 Windows 系统代理设置（Internet 选项 → 连接 → 局域网设置）。
+
+    返回形如 http://127.0.0.1:7890 的地址；未启用或读取失败时返回 None。
+    注意 ProxyEnable 为 0（系统代理未打开）时仍可能留着有效的 ProxyServer，
+    因此这里两个值都读：只要 ProxyServer 存在就作为候选交给调用方试探。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0,
+                            winreg.KEY_QUERY_VALUE) as key:
+            try:
+                server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            except FileNotFoundError:
+                return None
+    except OSError:
+        return None
+    server = str(server or "").strip()
+    if not server:
+        return None
+    if "=" in server:  # 形如 "http=127.0.0.1:7890;https=127.0.0.1:7890"
+        parts = dict(p.split("=", 1) for p in server.split(";") if "=" in p)
+        host = (parts.get("https") or parts.get("http") or "").strip()
+    else:
+        host = server
+    if not host:
+        return None
+    if not host.startswith(("http://", "https://")):
+        host = "http://" + host
+    return host
+
+
+def proxy_candidates(explicit: str | None = None) -> list[str | None]:
+    """按优先级给出候选代理；最后一项是 None 表示直连。
+
+    实际环境中「环境变量里的代理已失效，但系统代理设置里的端口还活着」
+    很常见（很多代理工具会轮换端口），因此按 显式参数 → 环境变量 →
+    系统代理 → 直连 的顺序逐个尝试，失败自动切换到下一个。
+    """
+    candidates: list[str | None] = []
+    if explicit:
+        candidates.append(explicit)
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(var, "").strip()
+        if value and value not in candidates:
+            candidates.append(value)
+    system = wininet_proxy()
+    if system and system not in candidates:
+        candidates.append(system)
+    candidates.append(None)
+    return candidates
+
+
 def _opener(proxy: str | None) -> urllib.request.OpenerDirector:
     if proxy:
         handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
@@ -64,14 +136,43 @@ def _opener(proxy: str | None) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(handler)
 
 
+# 已探测成功的代理（跨请求复用，避免每次都从失效代理开始试）
+_ACTIVE_PROXY: list = [False]  # [False] = 尚未确定
+
+
 def http_get(url: str, timeout: int = 30, proxy: str | None = None,
              accept: str | None = None) -> tuple[int, bytes]:
     headers = {"User-Agent": USER_AGENT}
     if accept:
         headers["Accept"] = accept
-    req = urllib.request.Request(url, headers=headers)
-    with _opener(proxy).open(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    # 每个代理候选都要新建 Request：urllib 在首次尝试时会把 host /
+    # _tunnel_host 改写成该代理的状态，复用同一个 Request 会让后续候选
+    # 走错协议（表现为 CONNECT 隧道失败或 SSL EOF）。
+    if _ACTIVE_PROXY[0] is not False:
+        req = urllib.request.Request(url, headers=dict(headers))
+        try:
+            with _opener(_ACTIVE_PROXY[0]).open(req, timeout=timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError):
+            _ACTIVE_PROXY[0] = False  # 缓存的代理失效，重新探测
+
+    last_error: Exception | None = None
+    for candidate in proxy_candidates(proxy):
+        req = urllib.request.Request(url, headers=dict(headers))
+        try:
+            with _opener(candidate).open(req, timeout=timeout) as resp:
+                _ACTIVE_PROXY[0] = candidate
+                return resp.status, resp.read()
+        except urllib.error.HTTPError:
+            # 服务端已响应（4xx/5xx），说明这条链路是通的，不必换代理
+            _ACTIVE_PROXY[0] = candidate
+            raise
+        except (urllib.error.URLError, OSError) as exc:
+            last_error = exc
+            continue
+    raise last_error if last_error else urllib.error.URLError("所有代理候选均失败")
 
 
 # --------------------------------------------------------------------------
@@ -183,11 +284,53 @@ def registry_digest(name: str, tag: str, timeout: int = 30,
     return hashlib.sha256(body).hexdigest(), "ok"
 
 
+def find_ollama_exe() -> str | None:
+    """定位 ollama 可执行文件。
+
+    先查 PATH；PATH 里没有时再查常见安装位置，因为「装了 Ollama 但没加进
+    PATH」在实际机器上非常常见（Windows 桌面版、Linux 官方安装脚本都如此）：
+      * Windows 桌面版  %LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe
+      * Windows          %ProgramFiles%\\Ollama\\ollama.exe
+      * Linux/macOS      ~/.ollama/bin/ollama
+      * macOS Homebrew   /opt/homebrew/bin/ollama
+      * Linux 系统包     /usr/local/bin/ollama、/usr/bin/ollama
+    找不到时返回 None，由调用方给出可操作的提示。
+    """
+    exe = shutil.which("ollama")
+    if exe:
+        return exe
+
+    candidates: list[Path] = []
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        if local:
+            candidates.append(Path(local) / "Programs" / "Ollama" / "ollama.exe")
+        program_files = os.environ.get("ProgramFiles", "")
+        if program_files:
+            candidates.append(Path(program_files) / "Ollama" / "ollama.exe")
+        candidates.append(Path("C:/Program Files/Ollama/ollama.exe"))
+    else:
+        candidates.append(Path.home() / ".ollama" / "bin" / "ollama")
+        candidates.append(Path("/opt/homebrew/bin/ollama"))
+        candidates.append(Path("/usr/local/bin/ollama"))
+        candidates.append(Path("/usr/bin/ollama"))
+
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and os.access(str(candidate), os.X_OK):
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
 def ollama_cli(args: list[str], capture: bool = True) -> tuple[int, str]:
     """调用 ollama CLI。返回 (返回码, 输出文本)。"""
-    exe = shutil.which("ollama")
+    exe = find_ollama_exe()
     if not exe:
-        return 127, "ollama 未安装或不在 PATH 中"
+        return 127, ("ollama 未安装或不在 PATH 中；"
+                     "若已安装请确认可执行文件位置（Windows 桌面版默认在 "
+                     "%LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe）")
     try:
         proc = subprocess.run(
             [exe, *args],
@@ -391,14 +534,13 @@ def cmd_discover(args: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_tags(args: argparse.Namespace) -> dict[str, Any]:
     tags = fetch_model_tags(args.model, timeout=args.timeout, proxy=args.proxy)
-    if args.json:
-        return {"model": args.model, "tags": tags}
-    print(f"=== {args.model} 在官方库的可用 tag（{len(tags)} 个）===")
-    for item in sorted(tags, key=lambda t: (t["age_days"] is None, t["age_days"] or 0)):
-        size = f"{item['size_gb']} GB" if item["size_gb"] is not None else "未知"
-        badge = " [latest]" if item["is_latest_badge"] else ""
-        pub = item["published"] or "发布时间未知"
-        print(f"  {item['tag']:<28} {size:>12}   {pub}{badge}")
+    if not args.json:
+        print(f"=== {args.model} 在官方库的可用 tag（{len(tags)} 个）===")
+        for item in sorted(tags, key=lambda t: (t["age_days"] is None, t["age_days"] or 0)):
+            size = f"{item['size_gb']} GB" if item["size_gb"] is not None else "未知"
+            badge = " [latest]" if item["is_latest_badge"] else ""
+            pub = item["published"] or "发布时间未知"
+            print(f"  {item['tag']:<28} {size:>12}   {pub}{badge}")
     return {"model": args.model, "tags": tags}
 
 
@@ -414,7 +556,10 @@ def cmd_latest(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _hardware_budget() -> float | None:
-    """调用同目录的 detect_hardware.py 估算可用内存预算（GB）。"""
+    """调用同目录的 detect_hardware.py 估算可用内存预算（GB）。
+
+    预算口径与 recommend_model.py 保持一致：显存 × 0.85（快档）+ 内存 × 0.6（层卸载）。
+    """
     script = Path(__file__).with_name("detect_hardware.py")
     if not script.exists():
         return None
@@ -426,8 +571,8 @@ def _hardware_budget() -> float | None:
         data = json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    ram = data.get("ram_gb") or 0.0
-    vram = data.get("vram_gb") or 0.0
+    ram = float(data.get("ram_gb") or 0.0)
+    vram = float(data.get("vram_gb") or data.get("max_reported_vram_gb") or 0.0)
     if ram <= 0 and vram <= 0:
         return None
     return round(vram * 0.85 + ram * 0.6, 1)
@@ -512,36 +657,56 @@ def cmd_remove(args: argparse.Namespace) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
+def _add_common(target: argparse.ArgumentParser) -> None:
+    """把全局选项挂到解析器上。
+
+    使用 SUPPRESS 作为默认值，这样同一个选项既可以写在子命令之前，也可以
+    写在子命令之后，而不会互相覆盖（子解析器解析到独立命名空间后再回填，
+    未提供的项不会覆盖主解析器已解析出的值）。
+    """
+    target.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="以 JSON 输出结果")
+    target.add_argument("--timeout", type=int, default=argparse.SUPPRESS,
+                        help="网络请求超时（秒）")
+    target.add_argument("--proxy", default=argparse.SUPPRESS,
+                        help="代理地址，如 http://127.0.0.1:7890")
+    target.add_argument("--models-dir", default=argparse.SUPPRESS,
+                        help="覆盖 Ollama 模型目录")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Workmummy 模型仓库管理（下载 / 更新 / 卸载 / 发现最新版本）。")
-    parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
-    parser.add_argument("--timeout", type=int, default=30, help="网络请求超时（秒）")
-    parser.add_argument("--proxy", default=None, help="代理地址，如 http://127.0.0.1:7890")
-    parser.add_argument("--models-dir", default=None, help="覆盖 Ollama 模型目录")
+    _add_common(parser)
+    parser.set_defaults(json=False, timeout=30, proxy=None, models_dir=None)
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_list = sub.add_parser("list", help="列出本机已安装的模型")
+    _add_common(p_list)
     p_list.set_defaults(func=cmd_list)
 
     p_dis = sub.add_parser("discover", help="列出官方模型库可下载的模型家族")
     p_dis.add_argument("--filter", default="", help="按名称过滤")
+    _add_common(p_dis)
     p_dis.set_defaults(func=cmd_discover)
 
     p_tags = sub.add_parser("tags", help="列出某模型的全部可用 tag")
     p_tags.add_argument("model")
+    _add_common(p_tags)
     p_tags.set_defaults(func=cmd_tags)
 
     p_latest = sub.add_parser("latest", help="选出该模型最新的 tag")
     p_latest.add_argument("model")
     p_latest.add_argument("--fit-gb", type=float, default=None, help="按内存预算过滤（GB）")
     p_latest.add_argument("--use-hardware", action="store_true", help="按本机硬件预算过滤")
+    _add_common(p_latest)
     p_latest.set_defaults(func=cmd_latest)
 
     p_check = sub.add_parser("check", help="检查是否有新版本")
     p_check.add_argument("model", nargs="?", default=None)
     p_check.add_argument("--all", action="store_true", help="检查全部本地模型")
+    _add_common(p_check)
     p_check.set_defaults(func=cmd_check)
 
     p_pull = sub.add_parser("pull", help="下载模型")
@@ -550,17 +715,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("--fit-gb", type=float, default=None)
     p_pull.add_argument("--use-hardware", action="store_true")
     p_pull.add_argument("--yes", action="store_true", help="确认执行下载")
+    _add_common(p_pull)
     p_pull.set_defaults(func=cmd_pull)
 
     p_upd = sub.add_parser("update", help="更新有新版本的模型")
     p_upd.add_argument("model", nargs="?", default=None)
     p_upd.add_argument("--all", action="store_true")
     p_upd.add_argument("--yes", action="store_true")
+    _add_common(p_upd)
     p_upd.set_defaults(func=cmd_update)
 
     p_rm = sub.add_parser("remove", help="卸载模型")
     p_rm.add_argument("model")
     p_rm.add_argument("--yes", action="store_true", help="确认执行卸载")
+    _add_common(p_rm)
     p_rm.set_defaults(func=cmd_remove)
 
     return parser

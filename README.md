@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.1.0 · Skill code licensed under MIT · Last verified 30 November 2026**
+**Version 1.1.1 · Skill code licensed under MIT · Last verified 30 November 2026**
 
 ---
 
@@ -242,7 +242,9 @@ Configuration is performed in the graphical interface; WorkBuddy does not requir
 
 Configuration is stored locally in `workbuddy/models.json` (the legacy path `~/.codebuddy/models.json` remains readable) and is not uploaded to the cloud.
 
-The automated equivalent is `python scripts/auto_setup.py --connect --yes`, which writes the same fields into `workbuddy/models.json` after backing up the previous file.
+The automated equivalent is `python scripts/auto_setup.py --connect --yes`, which writes the same fields into `workbuddy/models.json` after backing up the previous file. It writes an entry **only for a model that is actually installed** (or that was just downloaded with `--deploy`); if the target model is missing, the step is skipped with an explicit message instead of registering a model that cannot run.
+
+> If you invoke Ollama from a location that is not on `PATH` — the Windows desktop build under `%LOCALAPPDATA%\Programs\Ollama`, or `~/.ollama/bin/ollama` on Linux and macOS — Workmummy still finds it: the executable is resolved against those known locations as well as `PATH`.
 
 ### Step 7 — Verify with a real task
 
@@ -348,6 +350,24 @@ Self-update downloads the `main` branch archive from `https://github.com/gjh6142
 
 Uninstalling removes the skill directory, the command-line entry point, the `PATH` entry and the Windows uninstall registration. **Model weights are kept by default** — they belong to Ollama, not to this plugin. Remove them explicitly with `ollama rm {model}` or `workmummy models remove {model} --yes`.
 
+### 7.1 Install and uninstall scope
+
+The command-line entry point, the `PATH` entry, the Windows uninstall registration and the install record are **global side effects**. They belong to exactly one installation, and Workmummy refuses to touch them for anything else:
+
+| Command | Effect |
+|---|---|
+| `installer.py install --target {dir}` where `{dir}` is `~/.workbuddy/skills/workmummy` | Full install: files, entry point, `PATH`, uninstall registration, install record |
+| `installer.py install --target {other-dir}` | **Side-load**: files only. The global entry point, `PATH`, registration and record are left untouched. Use `{other-dir}/bin/workmummy` to run this copy |
+| `installer.py uninstall --target {dir}` where `{dir}` is the recorded installation | Full uninstall: directory, entry point, `PATH`, registration, record |
+| `installer.py uninstall --target {other-dir}` | Removes that directory only. The current installation keeps working |
+
+This matters in practice: running an install/uninstall round-trip against a scratch directory to test something must never take the real installation down with it.
+
+Two additional safety rules apply to the skill's own uninstaller:
+
+- `self_update.py uninstall` resolves its target from the install record, so running it from a Git clone uninstalls the **installed** copy, not the source tree.
+- A directory containing `.git` is treated as a source checkout and is never deleted unless `--force` is passed.
+
 ---
 
 ## 8. Script Reference
@@ -415,6 +435,9 @@ workmummy/
 | Model name rejected although `ollama list` shows a similar name | Ollama resolves an implicit `:latest` tag, so `my-model` and `my-model:latest` both work; a wrong base name still fails. |
 | "Cannot be compared" in the update check | The model is not in the official library | Renamed or hand-built models cannot be version-checked; this is expected |
 | The panel will not start | The port is occupied | Start it with `python scripts/panel.py --port 9000` |
+| The update check reports the remote version as unknown | No route to GitHub | Workmummy tries the proxy from `--proxy`, then `HTTPS_PROXY`/`HTTP_PROXY`, then the Windows system proxy, then a direct connection. Pass one explicitly with `python scripts/self_update.py check --proxy http://127.0.0.1:7890` |
+| The local service is reported as unreachable although Ollama is running | A proxy environment variable without `NO_PROXY` sends `127.0.0.1` requests to the proxy | Workmummy bypasses the proxy for local endpoints; if you use your own scripts, add `NO_PROXY=127.0.0.1,localhost` |
+| `ollama` is reported as not installed although Ollama is installed | The executable is not on `PATH` | Workmummy also looks in the standard install locations; on Windows the desktop build lives in `%LOCALAPPDATA%\Programs\Ollama\ollama.exe` |
 | `workmummy` is not recognised as a command | The entry point was not created, or the terminal was opened before installation | Re-run the installer; open a new terminal so the updated `PATH` takes effect |
 | Configuration changes not applied | Client or tray process still running | Exit WorkBuddy completely, including the tray icon, then restart |
 

@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,13 +37,79 @@ from typing import Any
 
 DEFAULT_REPO = "gjh614223/Workmummy"
 DEFAULT_REF = "main"
+DEFAULT_SKILL_NAME = "workmummy"
 SKILL_ROOT_DEFAULT = Path(__file__).resolve().parent.parent
-USER_AGENT = "Workmummy-SelfUpdate/1.1.0 (+https://github.com/gjh614223/Workmummy)"
+
+
+def _plugin_version() -> str:
+    version_file = SKILL_ROOT_DEFAULT / "VERSION"
+    try:
+        if version_file.exists():
+            return version_file.read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        pass
+    return "0.0.0"
+
+
+USER_AGENT = (f"Workmummy-SelfUpdate/{_plugin_version()} "
+              "(+https://github.com/gjh614223/Workmummy)")
 
 
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
+def _wininet_proxy() -> str | None:
+    """读取 Windows 系统代理设置，作为环境变量代理失效时的后备候选。
+
+    这里刻意不 import manage_models：自更新是「技能出问题时唯一的自救手段」，
+    保持它对同目录其它模块零依赖。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0,
+                            winreg.KEY_QUERY_VALUE) as key:
+            try:
+                server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            except FileNotFoundError:
+                return None
+    except OSError:
+        return None
+    server = str(server or "").strip()
+    if not server:
+        return None
+    if "=" in server:
+        parts = dict(p.split("=", 1) for p in server.split(";") if "=" in p)
+        host = (parts.get("https") or parts.get("http") or "").strip()
+    else:
+        host = server
+    if not host:
+        return None
+    if not host.startswith(("http://", "https://")):
+        host = "http://" + host
+    return host
+
+
+def _proxy_candidates(explicit: str | None) -> list[str | None]:
+    candidates: list[str | None] = []
+    if explicit:
+        candidates.append(explicit)
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(var, "").strip()
+        if value and value not in candidates:
+            candidates.append(value)
+    system = _wininet_proxy()
+    if system and system not in candidates:
+        candidates.append(system)
+    candidates.append(None)
+    return candidates
+
+
 def _opener(proxy: str | None) -> urllib.request.OpenerDirector:
     if proxy:
         handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
@@ -51,9 +119,22 @@ def _opener(proxy: str | None) -> urllib.request.OpenerDirector:
 
 
 def http_get(url: str, timeout: int = 30, proxy: str | None = None) -> tuple[int, bytes]:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with _opener(proxy).open(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    # 每个代理候选都要新建 Request：urllib 在首次尝试时会把 host /
+    # _tunnel_host 改写成该代理的状态，复用同一个 Request 会让后续候选
+    # 走错协议（表现为 CONNECT 隧道失败或 SSL EOF）。
+    headers = {"User-Agent": USER_AGENT}
+    last_error: Exception | None = None
+    for candidate in _proxy_candidates(proxy):
+        req = urllib.request.Request(url, headers=dict(headers))
+        try:
+            with _opener(candidate).open(req, timeout=timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError:
+            raise  # 服务端有响应，说明链路通，无需换代理
+        except (urllib.error.URLError, OSError) as exc:
+            last_error = exc
+            continue
+    raise last_error if last_error else urllib.error.URLError("所有代理候选均失败")
 
 
 # --------------------------------------------------------------------------
@@ -223,25 +304,90 @@ def do_check(args: argparse.Namespace) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 # 卸载
 # --------------------------------------------------------------------------
+def _install_record_path() -> Path:
+    return Path.home() / ".workbuddy" / DEFAULT_SKILL_NAME / "install-record.json"
+
+
+def _load_install_record() -> dict:
+    path = _install_record_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def do_uninstall(args: argparse.Namespace) -> dict[str, Any]:
     skill_root = Path(args.skill_root).expanduser()
+
+    # 卸载目标优先级：安装记录指向的「已安装副本」 > 传入的 skill_root。
+    # 直接在源码检出目录里执行 uninstall 时，必须删的是装到 WorkBuddy 里的那份，
+    # 而不是把源码仓库删掉。
+    record = _load_install_record()
+    recorded_dir = record.get("skill_dir")
+    if recorded_dir and (Path(recorded_dir) / "SKILL.md").exists():
+        target = Path(recorded_dir)
+    else:
+        target = skill_root
+
+    # 安全阀：源码检出目录（带 .git）不是已安装副本，除非 --force 否则拒绝删除
+    if (target / ".git").exists() and not args.force:
+        return {
+            "ok": False,
+            "error": (f"{target} 是源码检出目录（含 .git），不是已安装副本，已拒绝删除。"
+                      "如确需删除请加 --force。"),
+            "skill_root": str(skill_root),
+            "target": str(target),
+            "notes": [],
+        }
+
     notes = [
-        f"将删除技能目录：{skill_root}",
+        f"将删除技能目录：{target}",
         "将删除命令行入口与 PATH 条目",
         "已下载的模型权重默认保留（模型归 Ollama 管理）",
         "不会修改 workbuddy/models.json",
     ]
-    result: dict[str, Any] = {"skill_root": str(skill_root), "notes": notes}
+    result: dict[str, Any] = {"skill_root": str(skill_root), "target": str(target),
+                               "notes": notes}
     if not args.yes:
         result["confirm_required"] = True
         result["message"] = "加 --yes 执行卸载"
         return result
 
-    removed: list[str] = []
-    if skill_root.exists():
-        shutil.rmtree(skill_root, ignore_errors=True)
-        removed.append(str(skill_root))
-    result["removed"] = removed
+    # 卸载的完整动作（技能目录 + 命令行入口 + PATH + 注册表卸载项）由安装器
+    # 统一执行，避免两处逻辑不一致导致残留。
+    installer = Path(__file__).with_name("installer.py")
+    if installer.exists():
+        cmd = [sys.executable, str(installer), "uninstall", "--target", str(target), "--yes"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=180)
+            payload: dict[str, Any] = {}
+            try:
+                payload = json.loads(proc.stdout or "{}")
+            except ValueError:
+                payload = {}
+            result["removed"] = payload.get("removed", [])
+            result["installer_notes"] = payload.get("notes", [])
+            if not payload.get("ok", False):
+                result["ok"] = False
+                result["error"] = "; ".join(payload.get("errors", [])) or "卸载未完全成功"
+                result["message"] = "卸载未完全成功"
+                return result
+            result["ok"] = True
+            result["message"] = "已卸载技能"
+            return result
+        except (OSError, subprocess.SubprocessError) as exc:
+            result["ok"] = False
+            result["error"] = f"调用安装器失败：{exc}"
+            return result
+
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    result["ok"] = True
+    result["removed"] = [str(target)]
     result["message"] = "已卸载技能目录"
     result["note_models_kept"] = True
     return result
@@ -275,6 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_uninstall = sub.add_parser("uninstall", help="卸载技能本身")
     p_uninstall.add_argument("--yes", action="store_true")
+    p_uninstall.add_argument("--force", action="store_true",
+                             help="允许删除源码检出目录（默认拒绝）")
     p_uninstall.set_defaults(func=do_uninstall)
 
     return parser
@@ -336,6 +484,9 @@ def _render(args: argparse.Namespace, result: dict[str, Any]) -> None:
             print(f"  覆盖 {len(result['updated_files'])} 个文件，备份目录：{result.get('backup_dir')}")
     elif args.command == "uninstall":
         print("=== Workmummy 技能卸载 ===")
+        if result.get("error"):
+            print(f"[失败] {result['error']}")
+            return
         if result.get("confirm_required"):
             for note in result.get("notes", []):
                 print(f"  - {note}")

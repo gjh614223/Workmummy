@@ -3,7 +3,7 @@
 
 安装做的事:
     1. 复制技能文件到用户技能目录 ~/.workbuddy/skills/workmummy
-    2. 生成命令行入口 workmummy（POSIX: ~/.local/bin/workmummy；Windows: %LOCALAPPDATA%\\Workmummy\\workmummy.cmd）
+    2. 生成命令行入口 workmummy（POSIX: ~/.local/bin/workmummy；Windows: %LOCALAPPDATA%\\workmummy\\workmummy.cmd）
     3. 写安装记录 ~/.workbuddy/workmummy/install-record.json
     4. Windows 额外：把 bin 目录加入用户 PATH，并注册「应用和功能」卸载项
 
@@ -12,6 +12,15 @@
     2. 删除命令行入口与 PATH 条目
     3. 删除注册表卸载项与安装记录
     4. 默认保留已下载的模型权重（--purge-models 才提示清理）
+
+作用域规则（重要）:
+    命令行入口 / PATH 条目 / 注册表卸载项 / 安装记录 这四项「全局副作用」只属于
+    一份当前安装。判定:
+      * 未指定 --target                -> 操作安装记录指向的那份安装（清理全局副作用）
+      * --target == 记录中的 skill_dir -> 当前安装本体（清理全局副作用）
+      * --target == 默认技能目录       -> 当前安装本体（清理全局副作用）
+      * --target 为其它目录（侧载）    -> 只删除该目录，绝不触碰全局副作用
+    这样对临时目录做安装/卸载往返测试时，不会误删真实安装的入口与卸载项。
 
 不做的事: 不下载模型，不改动 WorkBuddy 的模型配置，不碰用户数据。
 """
@@ -41,6 +50,66 @@ def skill_version() -> str:
     if version_file.exists():
         return version_file.read_text(encoding="utf-8").strip()
     return "0.0.0"
+
+
+# --------------------------------------------------------------------------
+# 作用域：全局副作用只属于「当前安装」这一份
+# --------------------------------------------------------------------------
+def canonical_skill_dir() -> Path:
+    """默认技能目录 ~/.workbuddy/skills/workmummy。"""
+    return SKILLS_BASE / DEFAULT_SKILL_NAME
+
+
+def _norm_path(path: Path) -> str:
+    """归一化路径用于比较（Windows 下大小写不敏感，且消除相对路径写法差异）。"""
+    try:
+        return os.path.normcase(os.path.abspath(str(path)))
+    except OSError:
+        return str(path)
+
+
+def load_record() -> dict[str, Any]:
+    """读取安装记录；不存在或损坏时返回空字典。"""
+    if not RECORD_FILE.exists():
+        return {}
+    try:
+        data = json.loads(RECORD_FILE.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def resolve_scope(target: str | None, record: dict[str, Any]) -> tuple[Path, bool]:
+    """返回 (技能目录, 是否管理全局副作用)。
+
+    判定规则见模块 docstring。核心约束：对非当前安装的目录执行安装/卸载时，
+    绝不删除命令行入口、PATH 条目、注册表卸载项和安装记录。
+    """
+    record_dir = record.get("skill_dir")
+
+    if target:
+        skill_dir = Path(target).expanduser()
+    elif record_dir:
+        skill_dir = Path(record_dir)
+    else:
+        skill_dir = canonical_skill_dir()
+
+    if not target:
+        # 未指定目标：操作安装记录指向的那份安装
+        return skill_dir, True
+    if record_dir and _norm_path(Path(record_dir)) == _norm_path(skill_dir):
+        return skill_dir, True
+    if _norm_path(skill_dir) == _norm_path(canonical_skill_dir()):
+        return skill_dir, True
+    return skill_dir, False
+
+
+def default_wrapper_path() -> Path:
+    """当前平台的默认命令行入口路径（与 install() 生成的位置一致）。"""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return base / DEFAULT_SKILL_NAME / f"{DEFAULT_SKILL_NAME}.cmd"
+    return Path.home() / ".local" / "bin" / DEFAULT_SKILL_NAME
 
 
 def copy_skill(target: Path) -> dict[str, Any]:
@@ -158,24 +227,38 @@ def write_uninstall_entry(skill_dir: Path, version: str) -> tuple[bool, str]:
         return False, f"注册卸载项失败: {exc}"
 
 
-def remove_uninstall_entry() -> tuple[bool, str]:
+def remove_uninstall_entry(expected_location: str | None = None) -> tuple[bool, str]:
+    """移除「应用和功能」卸载项。
+
+    expected_location 不为空时，先核对注册表里的 InstallLocation 是否与本次
+    卸载目标一致；不一致说明卸载项属于另一份安装，一律保留。
+    """
     try:
         import winreg
     except ImportError:
         return False, "非 Windows 平台"
+    values = ("DisplayName", "DisplayVersion", "Publisher", "InstallLocation",
+              "UninstallString", "DisplayIcon", "InstallDate", "NoModify", "NoRepair")
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY,
-                            0, winreg.KEY_SET_VALUE) as key:
-            winreg.DeleteValue(key, "DisplayName")
-            winreg.DeleteValue(key, "DisplayVersion")
-            winreg.DeleteValue(key, "Publisher")
-            winreg.DeleteValue(key, "InstallLocation")
-            winreg.DeleteValue(key, "UninstallString")
-            winreg.DeleteValue(key, "DisplayIcon")
-            winreg.DeleteValue(key, "InstallDate")
-            winreg.DeleteValue(key, "NoModify")
-            winreg.DeleteValue(key, "NoRepair")
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
+                            0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as key:
+            if expected_location:
+                try:
+                    actual, _ = winreg.QueryValueEx(key, "InstallLocation")
+                except FileNotFoundError:
+                    actual = ""
+                if actual and str(actual) != str(expected_location):
+                    return False, (f"卸载项指向 {actual}，与本次目标 "
+                                   f"{expected_location} 不一致，已保留")
+            for name in values:
+                try:
+                    winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
+        except FileNotFoundError:
+            pass
         return True, "已移除卸载项"
     except FileNotFoundError:
         return True, "卸载项不存在"
@@ -187,7 +270,8 @@ def remove_uninstall_entry() -> tuple[bool, str]:
 # 安装 / 卸载
 # --------------------------------------------------------------------------
 def install(args: argparse.Namespace) -> dict[str, Any]:
-    target = Path(args.target).expanduser() if args.target else SKILLS_BASE / DEFAULT_SKILL_NAME
+    record = load_record()
+    target, manage_global = resolve_scope(args.target, record)
     version = skill_version()
     notes: list[str] = []
 
@@ -196,102 +280,132 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
     stats = copy_skill(target)
     notes.append(f"已复制 {stats['copied']} 个文件到 {target}")
 
-    if os.name == "nt":
-        wrapper = windows_wrapper(target)
-        bin_dir = wrapper.parent
-    else:
-        wrapper = posix_wrapper(target)
-        bin_dir = wrapper.parent
-    notes.append(f"命令行入口：{wrapper}")
+    wrapper: Path | None = None
+    new_record: dict[str, Any] = {}
+    if manage_global:
+        if os.name == "nt":
+            wrapper = windows_wrapper(target)
+            bin_dir = wrapper.parent
+        else:
+            wrapper = posix_wrapper(target)
+            bin_dir = wrapper.parent
+        notes.append(f"命令行入口：{wrapper}")
 
-    if args.add_path and os.name == "nt":
-        ok, message = add_to_path_windows(bin_dir)
-        notes.append(message)
+        if args.add_path and os.name == "nt":
+            ok, message = add_to_path_windows(bin_dir)
+            notes.append(message)
 
-    if os.name == "nt":
         ok, message = write_uninstall_entry(target, version)
         notes.append(message)
+    else:
+        entry = target / "bin" / (f"{DEFAULT_SKILL_NAME}.cmd" if os.name == "nt"
+                                  else DEFAULT_SKILL_NAME)
+        notes.append("侧载安装：未改动全局命令行入口 / PATH / 「应用和功能」卸载项")
+        notes.append(f"本副本的命令行入口：{entry}")
 
-    record = {
-        "name": DEFAULT_SKILL_NAME,
-        "version": version,
-        "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "skill_dir": str(target),
-        "wrapper": str(wrapper),
-        "source": str(SKILL_ROOT),
-        "platform": sys.platform,
-    }
-    RECORD_DIR.mkdir(parents=True, exist_ok=True)
-    RECORD_FILE.write_text(json.dumps(record, ensure_ascii=False, indent=2),
-                           encoding="utf-8")
-    notes.append(f"安装记录：{RECORD_FILE}")
+    if manage_global:
+        new_record = {
+            "name": DEFAULT_SKILL_NAME,
+            "version": version,
+            "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "skill_dir": str(target),
+            "wrapper": str(wrapper) if wrapper else None,
+            "source": str(SKILL_ROOT),
+            "platform": sys.platform,
+        }
+        RECORD_DIR.mkdir(parents=True, exist_ok=True)
+        RECORD_FILE.write_text(json.dumps(new_record, ensure_ascii=False, indent=2),
+                               encoding="utf-8")
+        notes.append(f"安装记录：{RECORD_FILE}")
     notes.append("提示：完全退出 WorkBuddy（含托盘进程）后重启，技能列表才会刷新。")
-    return {"ok": True, "version": version, "notes": notes, "record": record}
+    return {"ok": True, "version": version, "scope": "global" if manage_global else "side-load",
+            "notes": notes, "record": new_record if manage_global else record}
+
+
+def _remove_tree(path: Path) -> tuple[bool, str]:
+    """删除目录树；失败时如实报告（不静默吞掉错误）。"""
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        return False, f"删除目录失败 {path}: {exc}"
+    return True, f"已删除目录 {path}"
 
 
 def uninstall(args: argparse.Namespace) -> dict[str, Any]:
-    record: dict[str, Any] = {}
-    if RECORD_FILE.exists():
-        try:
-            record = json.loads(RECORD_FILE.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            record = {}
+    record = load_record()
+    skill_dir, manage_global = resolve_scope(args.target, record)
+    scope = "global" if manage_global else "target-only"
 
-    skill_dir = Path(args.target).expanduser() if args.target else Path(
-        record.get("skill_dir") or (SKILLS_BASE / DEFAULT_SKILL_NAME))
-    wrapper = Path(record.get("wrapper")) if record.get("wrapper") else None
+    wrapper: Path | None = None
+    if manage_global:
+        raw_wrapper = record.get("wrapper")
+        wrapper = Path(raw_wrapper) if raw_wrapper else default_wrapper_path()
 
     notes: list[str] = []
     if skill_dir.exists():
         notes.append(f"将删除技能目录：{skill_dir}")
-    if wrapper and wrapper.exists():
-        notes.append(f"将删除命令行入口：{wrapper}")
-    notes.append("将移除 PATH 条目与卸载项")
+    if manage_global:
+        if wrapper and wrapper.exists():
+            notes.append(f"将删除命令行入口：{wrapper}")
+        notes.append("将移除 PATH 条目与「应用和功能」卸载项")
+    else:
+        notes.append("仅删除该目录，不影响当前安装的命令行入口 / PATH / 卸载项")
     notes.append("已下载的模型权重默认保留（如需清理请另行执行 ollama rm）")
 
     if not args.yes:
-        return {"ok": False, "confirm_required": True, "notes": notes}
+        return {"ok": False, "confirm_required": True, "scope": scope, "notes": notes}
 
     removed: list[str] = []
+    errors: list[str] = []
     if skill_dir.exists():
-        shutil.rmtree(skill_dir, ignore_errors=True)
-        removed.append(str(skill_dir))
-    if wrapper and wrapper.exists():
-        try:
-            wrapper.unlink()
-            removed.append(str(wrapper))
-        except OSError as exc:
-            notes.append(f"删除入口失败: {exc}")
-    if os.name == "nt":
-        if wrapper:
-            ok, message = remove_from_path_windows(wrapper.parent)
+        ok, message = _remove_tree(skill_dir)
+        if ok:
+            removed.append(str(skill_dir))
+        else:
+            errors.append(message)
+
+    if manage_global:
+        if wrapper and wrapper.exists():
+            try:
+                wrapper.unlink()
+                removed.append(str(wrapper))
+            except OSError as exc:
+                errors.append(f"删除命令行入口失败: {exc}")
+        if os.name == "nt":
+            if wrapper:
+                ok, message = remove_from_path_windows(wrapper.parent)
+                notes.append(message)
+            ok, message = remove_uninstall_entry(expected_location=str(skill_dir))
             notes.append(message)
-        ok, message = remove_uninstall_entry()
-        notes.append(message)
-    if RECORD_FILE.exists():
-        try:
-            RECORD_FILE.unlink()
-            removed.append(str(RECORD_FILE))
-        except OSError:
-            pass
-    return {"ok": True, "removed": removed, "notes": notes}
+        if RECORD_FILE.exists():
+            try:
+                RECORD_FILE.unlink()
+                removed.append(str(RECORD_FILE))
+            except OSError as exc:
+                errors.append(f"删除安装记录失败: {exc}")
+
+    result: dict[str, Any] = {"ok": not errors, "removed": removed, "notes": notes,
+                               "scope": scope}
+    if errors:
+        result["errors"] = errors
+    return result
 
 
 def status(args: argparse.Namespace) -> dict[str, Any]:
-    record: dict[str, Any] = {}
-    if RECORD_FILE.exists():
-        try:
-            record = json.loads(RECORD_FILE.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            record = {}
-    skill_dir = Path(record.get("skill_dir") or (SKILLS_BASE / DEFAULT_SKILL_NAME))
+    record = load_record()
+    skill_dir, manage_global = resolve_scope(None, record)
+    wrapper_raw = record.get("wrapper")
+    wrapper = Path(wrapper_raw) if wrapper_raw else default_wrapper_path()
     return {
         "installed": (skill_dir / "SKILL.md").exists(),
         "skill_dir": str(skill_dir),
         "version": record.get("version") or (skill_version() if skill_dir.exists() else None),
-        "wrapper": record.get("wrapper"),
+        "wrapper": str(wrapper),
+        "wrapper_exists": wrapper.exists(),
         "record": str(RECORD_FILE),
+        "record_exists": RECORD_FILE.exists(),
         "local_version": skill_version(),
+        "scope": "global" if manage_global else "target-only",
     }
 
 

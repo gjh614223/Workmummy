@@ -10,17 +10,26 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import urllib.error
 import urllib.request
 from typing import Any
 
 DEFAULT_BASE = "http://127.0.0.1:11434"
 
+# 本地 Ollama 服务必须直连。
+# 环境变量里的 HTTP_PROXY / HTTPS_PROXY 若没有配套的 NO_PROXY，会把
+# 127.0.0.1 的请求也代理出去，结果是「服务明明在跑却报不可达」。
+# 这里显式使用空 ProxyHandler，强制不走任何代理。
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open(req, timeout: int):
+    return _LOCAL_OPENER.open(req, timeout=timeout)
+
 
 def _get(url: str, timeout: int) -> tuple[int, str]:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with _open(url, timeout) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
@@ -41,7 +50,7 @@ def _chat_completion(base: str, model: str, timeout: int) -> tuple[int, str]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open(req, timeout) as resp:
             return resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")

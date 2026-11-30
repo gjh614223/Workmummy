@@ -76,4 +76,4 @@ Write-Host '完成。后续步骤：'
 Write-Host '  1. 完全退出 WorkBuddy（含托盘进程）后重新启动'
 Write-Host "  2. 在「专家·技能·连接器 → 技能」中确认 $SkillName 已启用"
 Write-Host '  3. 新建任务后可直接说「根据我的电脑配置部署本地大模型」'
-Write-Host '  4. 命令行入口：%LOCALAPPDATA%\Workmummy\workmummy.cmd help'
+Write-Host "  4. 命令行入口：%LOCALAPPDATA%\workmummy\workmummy.cmd help"

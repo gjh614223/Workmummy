@@ -238,6 +238,8 @@ def detect() -> dict[str, Any]:
         "cpu": cpu,
         "ram_gb": _gb(total_bytes),
         "gpus": gpus,
+        # vram_gb 是供下游脚本直接消费的稳定键；与 max_reported_vram_gb 同源。
+        "vram_gb": effective_vram,
         "max_reported_vram_gb": effective_vram,
         "apple_silicon_unified_memory": is_apple_silicon,
         "disk_free_gb": _disk_free_gb(),

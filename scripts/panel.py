@@ -43,6 +43,23 @@ DEFAULT_BASE = "http://127.0.0.1:11434"
 TASKS: dict[str, dict[str, Any]] = {}
 TASK_LOCK = threading.Lock()
 
+# 轻量 TTL 缓存：体检要跑硬件探测、模型比对要访问 registry，
+# 面板每 15 秒轮询一次，若不缓存会造成明显卡顿与无谓的外部请求。
+CACHE: dict[str, tuple[float, Any]] = {}
+CACHE_LOCK = threading.Lock()
+
+
+def _cached(key: str, ttl: float, factory) -> Any:
+    now = time.time()
+    with CACHE_LOCK:
+        hit = CACHE.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    value = factory()
+    with CACHE_LOCK:
+        CACHE[key] = (time.time(), value)
+    return value
+
 
 # --------------------------------------------------------------------------
 # 任务执行
@@ -67,9 +84,11 @@ def _finish(task_id: str, state: str, result: Any = None) -> None:
 
 def _run_ollama_task(task_id: str, args: list[str]) -> None:
     """在后台执行 ollama 命令并把输出实时写进任务日志。"""
-    exe = manage_models.shutil.which("ollama")
+    exe = manage_models.find_ollama_exe()
     if not exe:
-        _append(task_id, "找不到 ollama 可执行文件")
+        _append(task_id, "找不到 ollama 可执行文件。")
+        _append(task_id, "请确认 Ollama 已安装；Windows 桌面版默认位于 "
+                         "%LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe。")
         _finish(task_id, "error")
         return
     _append(task_id, f"$ ollama {' '.join(args)}")
@@ -112,7 +131,7 @@ def _run_script_task(task_id: str, script: Path, args: list[str]) -> None:
 # --------------------------------------------------------------------------
 def collect_status(base: str = DEFAULT_BASE) -> dict[str, Any]:
     import auto_setup
-    report = auto_setup.diagnose(base)
+    report = _cached("status", 60.0, lambda: auto_setup.diagnose(base))
     return {
         "checks": report["checks"],
         "issues": report["issues"],
@@ -127,7 +146,9 @@ def collect_models(base: str = DEFAULT_BASE) -> dict[str, Any]:
     for row in rows:
         name, tag = manage_models.split_ref(row["name"])
         local_path = manage_models.manifest_path(models_dir, name, tag)
-        remote_digest, status = manage_models.registry_digest(name, tag, timeout=15)
+        remote_digest, status = _cached(
+            f"digest:{name}:{tag}", 300.0,
+            lambda n=name, t=tag: manage_models.registry_digest(n, t, timeout=15))
         local_digest = manage_models.file_digest(local_path)
         if local_digest and remote_digest:
             verdict = "up-to-date" if local_digest == remote_digest else "outdated"
@@ -142,19 +163,27 @@ def collect_models(base: str = DEFAULT_BASE) -> dict[str, Any]:
 
 
 def skill_version() -> dict[str, Any]:
-    local = None
-    if VERSION_FILE.exists():
-        local = VERSION_FILE.read_text(encoding="utf-8").strip()
-    remote = None
-    try:
-        status, body = manage_models.http_get(
-            f"https://raw.githubusercontent.com/{REPO}/{REF}/VERSION", timeout=15)
-        if status == 200:
-            remote = body.decode("utf-8", "replace").strip()
-    except Exception:
+    def probe() -> dict[str, Any]:
+        local = None
+        if VERSION_FILE.exists():
+            local = VERSION_FILE.read_text(encoding="utf-8").strip()
         remote = None
-    return {"local": local, "remote": remote,
-            "up_to_date": bool(local and remote and local == remote)}
+        try:
+            status, body = manage_models.http_get(
+                f"https://raw.githubusercontent.com/{REPO}/{REF}/VERSION", timeout=15)
+            if status == 200:
+                remote = body.decode("utf-8", "replace").strip()
+        except Exception:
+            remote = None
+        if remote is None:
+            state = "unknown"
+        elif local and remote == local:
+            state = "up-to-date"
+        else:
+            state = "outdated"
+        return {"local": local, "remote": remote, "state": state,
+                "up_to_date": state == "up-to-date"}
+    return _cached("skill_version", 120.0, probe)
 
 
 # --------------------------------------------------------------------------
@@ -203,7 +232,8 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:5px;paddin
   <span class="sub" id="hdr">加载中…</span>
   <span style="flex:1"></span>
   <button onclick="refreshAll()">刷新</button>
-  <button class="primary" onclick="runSetup()">一键体检 + 接入</button>
+  <button onclick="runDoctor()">一键体检</button>
+  <button class="primary" onclick="runSetup()">修复并接入</button>
 </header>
 <main>
   <section><h2>环境状态</h2><div class="body"><div id="status">加载中…</div></div></section>
@@ -265,8 +295,11 @@ async function refreshModels(){
 }
 async function refreshVersion(){
   const v = await api('/api/skill-version');
-  $('#ver').innerHTML = `本地 <code>${v.local||'未知'}</code> · 远端 <code>${v.remote||'未知'}</code> `+
-    (v.up_to_date?'<span class="ok">已是最新</span>':'<span class="warn">可更新（workmummy update）</span>');
+  let state;
+  if(v.state==='up-to-date') state='<span class="ok">已是最新</span>';
+  else if(v.state==='unknown') state='<span class="muted">远端版本未知（网络不可达）</span>';
+  else state='<span class="warn">可更新（workmummy update）</span>';
+  $('#ver').innerHTML = `本地 <code>${v.local||'未知'}</code> · 远端 <code>${v.remote||'未知'}</code> ${state}`;
 }
 async function refreshAll(){ try{ await refreshStatus(); await refreshModels(); await refreshVersion(); }catch(e){ toast('刷新失败：'+e.message);} }
 
@@ -284,7 +317,18 @@ async function showTags(){
 }
 async function pullLatest(){
   const m = $('#newmodel').value.trim(); if(!m){toast('请先填写模型名');return;}
-  const t = await post('/api/pull-latest',{model:m});
+  $('#modelhint').textContent='查询中…';
+  let info;
+  try{ info = await api('/api/latest?model='+encodeURIComponent(m.split(':')[0])); }
+  catch(e){ $('#modelhint').textContent='查询失败'; toast('查询失败：'+e.message); return; }
+  const size = info.size_gb!=null ? (info.size_gb+' GB') : '体积未知';
+  const msg = `将下载 ${info.tag}（${size}）\n判定依据：${info.reason||'未说明'}`+
+    (info.fit_gb!=null?`\n本机预算约 ${info.fit_gb} GB`:'')+
+    (info.ambiguous?'\n注意：官方未区分同批版本发布时间，请先在下方列表核对':'')+
+    `\n\n确认下载？`;
+  if(!confirm(msg)){ $('#modelhint').textContent='已取消'; return; }
+  $('#modelhint').textContent='下载中…';
+  const t = await post('/api/pull',{model:info.tag});
   watch(t);
 }
 async function pullExact(tag){
@@ -306,6 +350,10 @@ async function checkAll(){
 }
 async function runSetup(){
   const t = await post('/api/setup',{});
+  watch(t);
+}
+async function runDoctor(){
+  const t = await post('/api/doctor',{});
   watch(t);
 }
 async function post(path, body){
@@ -377,6 +425,25 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 tags = manage_models.fetch_model_tags(model, timeout=25)
                 self._json({"model": model, "tags": tags})
+            elif path == "/api/latest":
+                model = (query.get("model") or [""])[0]
+                if not model:
+                    self._json({"error": "缺少 model 参数"}, 400)
+                    return
+                base = model.split(":")[0]
+                tags = manage_models.fetch_model_tags(base, timeout=25)
+                budget = manage_models._hardware_budget()
+                chosen = manage_models.pick_latest(tags, fit_gb=budget) or \
+                    manage_models.pick_latest(tags)
+                if not chosen:
+                    self._json({"error": "官方库中未找到可用版本"}, 400)
+                    return
+                self._json({"model": base, "tag": chosen["tag"],
+                            "size_gb": chosen.get("size_gb"),
+                            "published": chosen.get("published"),
+                            "reason": chosen.get("reason"),
+                            "ambiguous": chosen.get("ambiguous"),
+                            "fit_gb": budget})
             elif path == "/api/skill-version":
                 self._json(skill_version())
             elif path == "/api/task":
@@ -411,14 +478,21 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 base = model.split(":")[0]
                 tags = manage_models.fetch_model_tags(base, timeout=25)
-                chosen = manage_models.pick_latest(tags)
+                # 按本机硬件预算过滤，避免直接推荐装不下的版本
+                budget = manage_models._hardware_budget()
+                chosen = manage_models.pick_latest(tags, fit_gb=budget)
+                if not chosen:
+                    chosen = manage_models.pick_latest(tags)
                 if not chosen:
                     self._json({"error": "官方库中未找到可用版本"}, 400)
                     return
                 task_id = _new_task(f"下载 {chosen['tag']}")
                 threading.Thread(target=_run_ollama_task,
                                  args=(task_id, ["pull", chosen["tag"]]), daemon=True).start()
-                self._json({"task": task_id, "tag": chosen["tag"]})
+                self._json({"task": task_id, "tag": chosen["tag"],
+                            "size_gb": chosen.get("size_gb"),
+                            "reason": chosen.get("reason"),
+                            "fit_gb": budget})
             elif path == "/api/remove":
                 if not model:
                     self._json({"error": "缺少 model"}, 400)
@@ -441,11 +515,19 @@ class Handler(BaseHTTPRequestHandler):
                                  args=(task_id, HERE / "manage_models.py",
                                        ["check", "--all", "--json"]), daemon=True).start()
                 self._json({"task": task_id})
-            elif path == "/api/setup":
-                task_id = _new_task("体检并接入 WorkBuddy")
+            elif path == "/api/doctor":
+                task_id = _new_task("环境体检")
                 threading.Thread(target=_run_script_task,
                                  args=(task_id, HERE / "auto_setup.py",
-                                       ["--repair", "--deploy", "--connect", "--yes", "--json"]),
+                                       ["--check-only", "--json"]), daemon=True).start()
+                self._json({"task": task_id})
+            elif path == "/api/setup":
+                # 只做修复与接入，不自动下载模型：下载属于不可逆的带宽/磁盘占用，
+                # 必须由用户在下载框里明确指定模型名后再触发。
+                task_id = _new_task("修复环境并接入 WorkBuddy")
+                threading.Thread(target=_run_script_task,
+                                 args=(task_id, HERE / "auto_setup.py",
+                                       ["--repair", "--connect", "--yes", "--json"]),
                                  daemon=True).start()
                 self._json({"task": task_id})
             else:

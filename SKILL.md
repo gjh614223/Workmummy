@@ -2,7 +2,7 @@
 name: workmummy
 description: 把本机变成离线可用的本地大模型服务并接入 WorkBuddy，同时提供模型的全生命周期管理——随时下载官方库最新版本、检测并更新到新版本、卸载模型、一键体检并自动配置个人电脑（检测硬件、修复模型目录、选型、部署、写入 WorkBuddy 配置）、本地网页管理面板、以及 Workmummy 自身的版本更新与卸载。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型""下载最新模型""更新模型""卸载模型""管理本地模型""打开模型面板""更新 Workmummy""卸载 Workmummy"等需求时使用本技能。
 agent_created: true
-version: 1.1.0
+version: 1.1.1
 license: MIT
 ---
 
@@ -95,6 +95,9 @@ python scripts/verify_ollama.py --model <模型名>
 python scripts/auto_setup.py --connect --yes
 ```
 
+- 该命令**只为已安装（或刚下载完成的）模型**写入配置。目标模型不存在时会跳过并说明原因，不会在模型列表里留下不可用的条目。
+- `--connect` 只写配置，不下载模型；要一并下载加 `--deploy`。
+
 或按 `references/workbuddy_setup.md` 手动配置。要点（官方事实）：
 
 - 入口：设置 → 模型 → 自定义模型 → 添加模型；或在对话模型选择器点"配置自定义模型"。
@@ -149,6 +152,8 @@ python scripts/installer.py status            # 安装状态
 - 自更新从 GitHub 仓库 `gjh614223/Workmummy` 的 `main` 分支拉取，替换前把被覆盖文件备份到技能目录的 `.backup/<时间戳>/`。
 - 卸载默认**保留**已下载的模型权重（模型归 Ollama 管理），只删除技能目录、命令行入口、PATH 条目与卸载项。
 - Windows 下安装器会注册「应用和功能」中的卸载项，可在系统设置里直接卸载。
+- 卸载目标以安装记录为准：在 Git 源码目录里执行 `self_update.py uninstall` 删除的是**已安装的那份**，源码检出目录（含 `.git`）默认拒绝删除，除非显式加 `--force`。
+- `installer.py install/uninstall --target {其它目录}` 属侧载操作，只动该目录本身，不会碰命令行入口、PATH 条目、注册表卸载项与安装记录。
 
 ## 资源
 

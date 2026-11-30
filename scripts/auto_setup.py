@@ -67,9 +67,14 @@ def run_python(script: Path, args: list[str], timeout: int = 180) -> dict[str, A
     return data
 
 
+# 本地 Ollama 服务必须直连：环境变量里的 HTTP_PROXY 若没有配套 NO_PROXY，
+# 会把 127.0.0.1 的请求也代理出去，造成「服务在跑却报不可达」的误判。
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def ollama_service_ok(base: str = DEFAULT_BASE, timeout: int = 8) -> tuple[bool, str]:
     try:
-        with urllib.request.urlopen(f"{base}/v1/models", timeout=timeout) as resp:
+        with _LOCAL_OPENER.open(f"{base}/v1/models", timeout=timeout) as resp:
             if resp.status == 200:
                 names = [i.get("id") for i in json.loads(resp.read().decode("utf-8", "replace")).get("data", [])]
                 return True, f"服务在线，已加载 {len(names)} 个模型"
@@ -110,7 +115,13 @@ def diagnose(base: str = DEFAULT_BASE) -> dict[str, Any]:
         None if sys.version_info >= (3, 8) else "需要 Python 3.8 或更高版本")
 
     # 2. Ollama 可执行文件
-    ollama_exe = shutil.which("ollama")
+    #    走 manage_models.find_ollama_exe()：PATH 里没有时也会去常见安装位置找，
+    #    否则「装了 Ollama 但没加 PATH」会被误判成未安装。
+    try:
+        import manage_models  # 同目录模块
+        ollama_exe = manage_models.find_ollama_exe()
+    except Exception:
+        ollama_exe = shutil.which("ollama")
     if ollama_exe:
         try:
             proc = subprocess.run([ollama_exe, "--version"], capture_output=True,
@@ -160,7 +171,7 @@ def diagnose(base: str = DEFAULT_BASE) -> dict[str, Any]:
     # 5. 服务返回的模型是否为空（本地有文件但服务看不到）
     if online:
         try:
-            with urllib.request.urlopen(f"{base}/v1/models", timeout=8) as resp:
+            with _LOCAL_OPENER.open(f"{base}/v1/models", timeout=8) as resp:
                 served = json.loads(resp.read().decode("utf-8", "replace")).get("data", [])
         except (urllib.error.URLError, OSError, ValueError):
             served = []
@@ -300,16 +311,23 @@ def run_setup(args: argparse.Namespace) -> dict[str, Any]:
     steps.append({"step": "体检", "ok": not report["issues"], "detail": report})
 
     if args.check_only:
-        return {"steps": steps, "report": report, "done": False}
+        # 体检本身就是一次完整操作，成功时返回 0
+        return {"steps": steps, "report": report, "done": True, "mode": "check"}
 
-    # 修复模型目录
-    if args.repair or report["issues"]:
+    # 只有「模型路径确实有问题」时才自动改写 Ollama 数据库。
+    # 其余体检项（如服务未启动、WorkBuddy 未配置）不该触发对本机配置的写入。
+    path_issue_names = {"模型目录一致", "服务与磁盘一致"}
+    path_issues = [i for i in report["issues"] if i["name"] in path_issue_names]
+    if args.repair or path_issues:
         target = Path(args.models_dir) if args.models_dir else (
             Path(report["summary"].get("models_dir") or (Path.home() / ".ollama" / "models")))
         if not target.exists():
             target = Path.home() / ".ollama" / "models"
         repair = repair_models_path(target)
         steps.append({"step": "修复模型目录", "ok": repair["applied"], "detail": repair})
+    else:
+        steps.append({"step": "修复模型目录", "ok": True,
+                      "detail": "未发现模型目录问题，本次不改写 Ollama 配置（--repair 可强制执行）"})
 
     # 选型
     hw = report["summary"].get("hardware", {})
@@ -318,63 +336,130 @@ def run_setup(args: argparse.Namespace) -> dict[str, Any]:
         # 直接传内存/显存参数，避免中间 JSON 文件
         rec = run_python(SCRIPT_RECOMMEND,
                          ["--ram-gb", str(hw.get("ram_gb", 0)),
-                          "--vram-gb", str(hw.get("vram_gb") or 0),
+                          "--vram-gb", str(_hardware_vram_gb(hw)),
                           "--use", args.use], timeout=120)
         recommendation = rec
         steps.append({"step": "模型选型", "ok": bool(rec.get("ok")),
                       "detail": rec})
 
-    chosen = args.model or _first_choice(recommendation)
+    # 已安装的模型：优先复用，避免无谓的重复下载
+    installed = _installed_models()
+    if args.model:
+        chosen: str | None = args.model
+        source = "指定"
+    elif installed:
+        chosen = installed[0]
+        source = "已安装模型"
+    else:
+        chosen = _first_choice(recommendation)
+        source = "选型推荐"
     if not chosen:
-        steps.append({"step": "模型选型", "ok": False, "detail": "未能确定目标模型"})
+        steps.append({"step": "模型选型", "ok": False,
+                      "detail": "未能确定目标模型，也没有已安装模型可直接接入"})
         return {"steps": steps, "done": False}
+    steps.append({"step": "确定目标模型", "ok": True,
+                  "detail": f"{chosen}（来源：{source}；已安装模型 {len(installed)} 个）"})
 
     # 部署
-    if args.deploy:
+    downloaded = False
+    if args.deploy and not _is_installed(chosen, installed):
         manage = run_python(SCRIPT_MANAGE, ["pull", chosen, "--yes"], timeout=3600)
-        steps.append({"step": f"下载模型 {chosen}", "ok": bool(manage.get("ok", True)),
-                      "detail": manage})
+        downloaded = bool(manage.get("ok", True))
+        steps.append({"step": f"下载模型 {chosen}", "ok": downloaded, "detail": manage})
+    elif args.deploy:
+        steps.append({"step": f"下载模型 {chosen}", "ok": True,
+                      "detail": "该模型已安装，跳过下载（删除模型后重跑才会重新下载）"})
     else:
         steps.append({"step": f"下载模型 {chosen}", "ok": True,
-                      "detail": "按 --deploy 指令执行，本次跳过"})
+                      "detail": "未指定 --deploy，本次不下载任何模型"})
 
-    # 接入
-    if args.connect:
+    # 接入：只有目标模型确实可用时才写 WorkBuddy 配置。
+    # 否则会往模型列表里塞一个指向不存在模型的条目，用户还得手动清理。
+    model_available = _is_installed(chosen, installed) or downloaded
+    done = True
+    if args.connect and model_available:
         write = write_workbuddy_model(chosen, context=args.context,
                                        output=args.output)
         steps.append({"step": "写入 WorkBuddy 模型配置", "ok": write["written"],
                       "detail": write})
+    elif args.connect:
+        done = False
+        steps.append({"step": "写入 WorkBuddy 模型配置", "ok": False,
+                      "detail": (f"{chosen} 尚未在本机安装，已跳过写入。"
+                                 "请先下载该模型（--deploy），或用 --model 指定已安装的模型")})
     else:
         steps.append({"step": "写入 WorkBuddy 模型配置", "ok": True,
                       "detail": "按 --connect 指令执行，本次跳过"})
 
     # 验证
-    if args.connect:
+    if args.connect and model_available:
         verify = run_python(SCRIPT_VERIFY, ["--model", chosen, "--timeout", "180"],
                             timeout=300)
         steps.append({"step": "连通性验证", "ok": bool(verify.get("ok")),
                       "detail": verify})
 
-    return {"steps": steps, "done": True, "chosen_model": chosen,
-            "report": report}
+    return {"steps": steps, "done": done, "chosen_model": chosen,
+            "model_available": model_available, "report": report}
+
+
+def _is_installed(tag: str, installed: list[str]) -> bool:
+    """判断模型是否已在本机安装（兼容省略 tag 的写法）。"""
+    if tag in installed:
+        return True
+    if ":" not in tag and f"{tag}:latest" in installed:
+        return True
+    return False
 
 
 def _first_choice(recommendation: dict[str, Any]) -> str | None:
-    """从推荐结果里取首选模型 tag。"""
-    recs = recommendation.get("recommendations") or recommendation.get("models") or []
-    if isinstance(recs, list) and recs:
-        first = recs[0]
-        if isinstance(first, dict):
-            return first.get("tag") or first.get("model")
-        if isinstance(first, str):
-            return first
+    """从推荐结果里取首选模型 tag。
+
+    recommend_model.py 的 JSON 顶层键为 picks（另有 fast_options / caveats）。
+    这里同时兼容几种可能的键名，避免因字段改名而失效。
+    """
+    for key in ("picks", "recommendations", "models"):
+        items = recommendation.get(key)
+        if isinstance(items, list) and items:
+            first = items[0]
+            if isinstance(first, dict):
+                tag = first.get("tag") or first.get("model")
+                if tag:
+                    return tag
+            if isinstance(first, str):
+                return first
     for key in ("primary", "best", "recommended"):
         value = recommendation.get(key)
         if isinstance(value, str):
             return value
         if isinstance(value, dict):
-            return value.get("tag") or value.get("model")
+            tag = value.get("tag") or value.get("model")
+            if tag:
+                return tag
     return None
+
+
+def _installed_models() -> list[str]:
+    """列出本机已安装的模型 tag（读取 ollama list，不触发任何下载）。"""
+    try:
+        import manage_models
+        return [row["name"] for row in manage_models.parse_ollama_list()]
+    except Exception:
+        return []
+
+
+def _hardware_vram_gb(hardware: dict[str, Any]) -> float:
+    """从硬件检测结果里取显存（GB）。
+
+    detect_hardware.py 的 JSON 提供 vram_gb；max_reported_vram_gb 与
+    gpus[].vram_gb 作为兼容兜底。
+    """
+    for key in ("vram_gb", "max_reported_vram_gb"):
+        value = hardware.get(key)
+        if value:
+            return float(value)
+    gpus = hardware.get("gpus") or []
+    values = [float(g["vram_gb"]) for g in gpus if isinstance(g, dict) and g.get("vram_gb")]
+    return max(values) if values else 0.0
 
 
 # --------------------------------------------------------------------------
@@ -401,8 +486,19 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     if not args.check_only and not args.yes:
-        print("[待确认] 该操作会修改本机配置，加 --yes 执行", file=sys.stderr)
-        return 10
+        if sys.stdin.isatty():
+            print("该操作会修改本机配置：可能修复模型目录、拉取模型、写入 WorkBuddy 模型配置。")
+            try:
+                answer = input("确认执行？输入 y 继续：").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
+            if answer not in ("y", "yes"):
+                print("已取消，未做任何修改。")
+                return 10
+            args.yes = True
+        else:
+            print("[待确认] 该操作会修改本机配置，加 --yes 执行", file=sys.stderr)
+            return 10
 
     result = run_setup(args)
     if args.json:
@@ -414,7 +510,8 @@ def main() -> int:
 
 
 def _render(result: dict[str, Any]) -> None:
-    print("=== Workmummy 自动配置 ===")
+    print("=== Workmummy 环境体检 ===" if result.get("mode") == "check"
+          else "=== Workmummy 自动配置 ===")
     for step in result.get("steps", []):
         flag = "完成" if step.get("ok") else "注意"
         print(f"\n[{flag}] {step['step']}")
@@ -435,7 +532,12 @@ def _render(result: dict[str, Any]) -> None:
                     print(f"   · {tag}")
     if result.get("chosen_model"):
         print(f"\n目标模型：{result['chosen_model']}")
-    print("\n后续：完全退出 WorkBuddy（含托盘进程）后重启，在模型选择器的自定义分组中选用。")
+    if result.get("mode") == "check":
+        print("\n体检完成，未做任何修改。发现问题请按上面的修复建议处理，"
+              "或运行 setup --yes 执行自动修复与接入。")
+    else:
+        print("\n后续：完全退出 WorkBuddy（含托盘进程）后重启，"
+              "在模型选择器的自定义分组中选用。")
 
 
 if __name__ == "__main__":
