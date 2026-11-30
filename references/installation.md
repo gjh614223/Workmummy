@@ -51,6 +51,40 @@ ollama show qwen3:8b          # 查看详情
 
 **安全提示**：把 `OLLAMA_HOST` 设为 `0.0.0.0` 会将本地模型服务暴露到局域网，仅在可信网络内使用。
 
+## 3.1 模型存储路径由 Ollama 应用自身管理（重要）
+
+Windows 桌面版 Ollama 的模型路径**不只来自环境变量**。实际生效的值记录在应用数据库中：
+
+```
+%LOCALAPPDATA%\Ollama\db.sqlite   →  表 settings，字段 models
+```
+
+**优先于环境变量**。若在 GUI 中改过模型目录，重启时会用数据库中的值覆盖 `OLLAMA_MODELS` 环境变量。因此排查"模型列表为空"时，**必须查服务日志中的 `server config` 行**，其中打印的是实际生效值，而不是当前终端的环境变量：
+
+```bash
+grep "server config" "%LOCALAPPDATA%\Ollama\server.log"
+```
+
+若显示的路径与实际模型目录不符，可用 Python 标准库修正（改前先备份 `db.sqlite`）：
+
+```python
+import sqlite3
+db = r'%LOCALAPPDATA%\Ollama\db.sqlite'
+con = sqlite3.connect(db, timeout=15)
+con.execute('UPDATE settings SET models = ?',
+            (r'C:\Users\<用户名>\.ollama\models',))
+con.commit()
+con.close()
+```
+
+修改后需重启 Ollama 服务（结束 `ollama.exe` 进程，GUI 会自动拉起）使新配置生效。
+
+**实测案例（2026-11-30）**：`server config` 显示 `OLLAMA_MODELS:D:\Downloads`，而 13 个模型清单实际位于 `C:\Users\cingo\.ollama\models\manifests-v2\ollama.com\library\`，`D:\Downloads` 下清单数为 0，导致 `/v1/models` 返回空数组、WorkBuddy 中已配置的 4 个本地模型全部报 404。注册表的用户级与系统级环境变量均未设置该项，说明该值确实来自应用数据库。
+
+## 3.2 隐式 :latest 标签
+
+Ollama 会把不带标签的模型名解析为 `:latest`。因此 `my-model` 与 `my-model:latest` 指向同一模型，两者均可正常调用。WorkBuddy 自定义模型中的模型名可以只写主名，但**填错主名仍会失败**。
+
 ## 4. 常见问题
 
 | 现象 | 可能原因 | 处理 |
