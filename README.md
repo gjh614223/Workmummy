@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.1.1 · Skill code licensed under MIT · Last verified 30 November 2026**
+**Version 1.1.2 · Skill code licensed under MIT · Last verified 30 November 2026**
 
 ---
 
@@ -435,6 +435,8 @@ workmummy/
 | Model name rejected although `ollama list` shows a similar name | Ollama resolves an implicit `:latest` tag, so `my-model` and `my-model:latest` both work; a wrong base name still fails. |
 | "Cannot be compared" in the update check | The model is not in the official library | Renamed or hand-built models cannot be version-checked; this is expected |
 | The panel will not start | The port is occupied | Start it with `python scripts/panel.py --port 9000` |
+| `install.ps1` fails with `unexpected token` or shows mojibake | The file was saved as UTF-8 **without** a BOM, so Windows PowerShell 5.1 decoded it as ANSI and broke the parser | Keep the BOM. The files in this repository are stored as UTF-8 with BOM and CRLF; re-download them rather than re-saving them by hand |
+| The installer claims Python is missing although Python is installed | The inline probe passed a double-quoted format string to Python; PowerShell strips those quotes and the snippet fails to parse | The bundled installer probes the version without quotes and skips the Microsoft Store alias |
 | The update check reports the remote version as unknown | No route to GitHub | Workmummy tries the proxy from `--proxy`, then `HTTPS_PROXY`/`HTTP_PROXY`, then the Windows system proxy, then a direct connection. Pass one explicitly with `python scripts/self_update.py check --proxy http://127.0.0.1:7890` |
 | The local service is reported as unreachable although Ollama is running | A proxy environment variable without `NO_PROXY` sends `127.0.0.1` requests to the proxy | Workmummy bypasses the proxy for local endpoints; if you use your own scripts, add `NO_PROXY=127.0.0.1,localhost` |
 | `ollama` is reported as not installed although Ollama is installed | The executable is not on `PATH` | Workmummy also looks in the standard install locations; on Windows the desktop build lives in `%LOCALAPPDATA%\Programs\Ollama\ollama.exe` |

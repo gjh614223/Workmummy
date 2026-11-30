@@ -623,7 +623,10 @@ def cmd_pull(args: argparse.Namespace) -> dict[str, Any]:
         return {"model": ref, "confirm_required": True,
                 "hint": "加 --yes 执行实际下载"}
     code, out = ollama_cli(["pull", ref], capture=False)
-    return {"model": ref, "pulled": code == 0, "exit_code": code, "output": out}
+    # capture=False 时 ollama 的进度直接写控制台（保留实时反馈），
+    # JSON 里拿不到文本，这里如实标注而不是留一个空字符串。
+    return {"model": ref, "pulled": code == 0, "exit_code": code,
+            "output": out or "(live progress written to the console)"}
 
 
 def cmd_update(args: argparse.Namespace) -> dict[str, Any]:
