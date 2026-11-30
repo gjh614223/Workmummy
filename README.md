@@ -91,13 +91,13 @@ Repository names on GitHub are case-sensitive in raw-file URLs. Use the exact sp
    Copy-Item -Recurse workmummy "$env:USERPROFILE\.workbuddy\skills\"
    ```
 
-To share the skill within a single project instead of across all projects, place the folder in `<project>/.workbuddy/skills/` and commit it to that project's repository.
+To share the skill within a single project instead of across all projects, place the folder in `{project}/.workbuddy/skills/` and commit it to that project's repository.
 
 ### 3.4 Activation — does WorkBuddy need to be closed?
 
 | Question | Answer |
 |---|---|
-| Does the file copy alone make the skill available? | The files must land in a directory WorkBuddy scans — `~/.workbuddy/skills/<skill-name>/` for user-wide availability, or `<project>/.workbuddy/skills/<skill-name>/` for a single project. A ZIP merely downloaded to the Downloads folder is not loaded. |
+| Does the file copy alone make the skill available? | The files must land in a directory WorkBuddy scans — `~/.workbuddy/skills/{skill-name}/` for user-wide availability, or `{project}/.workbuddy/skills/{skill-name}/` for a single project. A ZIP merely downloaded to the Downloads folder is not loaded. |
 | Must the folder name match the skill name? | Yes. The `name` field in the `SKILL.md` frontmatter must equal the folder name, otherwise the loader cannot resolve the entry. For this skill both are `workmummy`. |
 | Is a full client restart required? | Recommended but not always mandatory. WorkBuddy scans the skill directory when a task starts, so starting a **new task** is usually sufficient for the skill to appear and be callable. |
 | What still requires a full restart? | Enabling or disabling a skill, and replacing an already-loaded skill's files, take effect for newly started conversations. A skill already loaded into the running conversation remains usable in that conversation, but a full exit — including the tray process — followed by a relaunch forces a clean rescan. |
@@ -129,11 +129,11 @@ The installer creates a `workmummy` entry point.
 | `workmummy doctor` | Diagnostics only; changes nothing |
 | `workmummy models list` | List installed models with manifest status |
 | `workmummy models discover` | List model families available in the official library |
-| `workmummy models tags <model>` | List every available tag with size and publication age |
-| `workmummy models latest <model>` | Select the newest available tag |
-| `workmummy models pull <model>` | Download a model (`--latest` selects the newest tag) |
+| `workmummy models tags {model}` | List every available tag with size and publication age |
+| `workmummy models latest {model}` | Select the newest available tag |
+| `workmummy models pull {model}` | Download a model (`--latest` selects the newest tag) |
 | `workmummy models update --all` | Re-download every model that has a newer version |
-| `workmummy models remove <model>` | Uninstall a model |
+| `workmummy models remove {model}` | Uninstall a model |
 | `workmummy panel` | Start the local management panel |
 | `workmummy update` | Update Workmummy itself to the latest release |
 | `workmummy check-update` | Check whether a newer Workmummy exists |
@@ -204,7 +204,7 @@ On Windows, Ollama requires Windows 10 22H2 or newer; NVIDIA cards require drive
 ### Step 4 — Download a model
 
 ```bash
-ollama pull <model-tag>
+ollama pull {model-tag}
 ```
 
 To take the newest published tag instead of a fixed one:
@@ -216,7 +216,7 @@ python scripts/manage_models.py pull qwen3 --latest --yes
 ### Step 5 — Verify the local service
 
 ```bash
-python scripts/verify_ollama.py --model <model-tag>
+python scripts/verify_ollama.py --model {model-tag}
 ```
 
 The script checks the OpenAI-compatible `/v1/models` endpoint and issues a minimal chat completion request. It resolves Ollama's implicit `:latest` tag, so `my-model` is accepted when the service reports `my-model:latest`. It distinguishes four failure types: `model_quality` (for example, a `token repeat limit` error from a very small model), `load_timeout` (the model is still being loaded into memory — raise `--timeout` or pre-warm with `ollama run`), `service_unreachable`, and `http_error`. A `model_quality` failure does not indicate a deployment fault.
@@ -260,13 +260,13 @@ Do not validate with a trivial prompt such as "hello". A short prompt succeeds e
 
 | Question | Data source | Note |
 |---|---|---|
-| Which tags exist, how large, when published | `https://ollama.com/library/<model>/tags` | The Ollama library page for the model family. |
-| Has the local copy changed upstream | `https://registry.ollama.ai/v2/library/<model>/manifests/<tag>` | The OCI manifest as served by the Ollama registry. |
+| Which tags exist, how large, when published | `https://ollama.com/library/{model}/tags` | The Ollama library page for the model family. |
+| Has the local copy changed upstream | `https://registry.ollama.ai/v2/library/{model}/manifests/{tag}` | The OCI manifest as served by the Ollama registry. |
 | What is installed locally | `ollama list` plus the local manifest files | Manifest bytes are read from disk and hashed. |
 
 **Update detection is a digest comparison, not a version string.** The registry does not return a `docker-content-digest` header for this endpoint, so Workmummy computes the SHA-256 of the manifest response body and compares it with the SHA-256 of the local manifest file. Verified on 30 November 2026: for `qwen3:0.6b` both are `7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435` over identical 858-byte payloads. Equal digests mean the local copy is byte-identical to the published manifest.
 
-**Local manifest locations.** Ollama 0.40.x writes to `<models-dir>/manifests-v2/ollama.com/library/<name>/<tag>`; older releases use `<models-dir>/manifests/registry.ollama.ai/library/<name>/<tag>`. Workmummy checks both. On Windows the effective `<models-dir>` is the value stored in `%LOCALAPPDATA%\Ollama\db.sqlite` (table `settings`, column `models`), which **overrides** the `OLLAMA_MODELS` environment variable.
+**Local manifest locations.** Ollama 0.40.x writes to `{models-dir}/manifests-v2/ollama.com/library/{name}/{tag}`; older releases use `{models-dir}/manifests/registry.ollama.ai/library/{name}/{tag}`. Workmummy checks both. On Windows the effective `{models-dir}` is the value stored in `%LOCALAPPDATA%\Ollama\db.sqlite` (table `settings`, column `models`), which **overrides** the `OLLAMA_MODELS` environment variable.
 
 **What "latest" means.** The library page publishes every tag with a relative publication age ("2 months ago"). Its resolution is coarse: for a single family every tag often shows the same age, so publication time alone cannot separate versions. Workmummy therefore decides in this order:
 
@@ -344,9 +344,9 @@ python scripts/self_update.py uninstall --yes # remove the plugin
 python scripts/installer.py status            # installation status
 ```
 
-Self-update downloads the `main` branch archive from `https://github.com/gjh614223/Workmummy`, backs up every file it is about to overwrite into `<skill-dir>/.backup/<timestamp>/`, and only then replaces them. Downloaded model weights and `workbuddy/models.json` are never touched.
+Self-update downloads the `main` branch archive from `https://github.com/gjh614223/Workmummy`, backs up every file it is about to overwrite into `{skill-dir}/.backup/{timestamp}/`, and only then replaces them. Downloaded model weights and `workbuddy/models.json` are never touched.
 
-Uninstalling removes the skill directory, the command-line entry point, the `PATH` entry and the Windows uninstall registration. **Model weights are kept by default** — they belong to Ollama, not to this plugin. Remove them explicitly with `ollama rm <model>` or `workmummy models remove <model> --yes`.
+Uninstalling removes the skill directory, the command-line entry point, the `PATH` entry and the Windows uninstall registration. **Model weights are kept by default** — they belong to Ollama, not to this plugin. Remove them explicitly with `ollama rm {model}` or `workmummy models remove {model} --yes`.
 
 ---
 
@@ -357,9 +357,9 @@ All scripts live in `scripts/` and require only Python 3.8+.
 | Script | Purpose | Key parameters |
 |---|---|---|
 | `auto_setup.py` | Diagnose, repair, select, deploy, connect, verify | `--check-only`, `--repair`, `--deploy`, `--connect`, `--yes`, `--use`, `--model`, `--context`, `--output` |
-| `detect_hardware.py` | Report OS, CPU, RAM, GPU/VRAM, disk, Ollama status | `--json`, `-o <file>` |
-| `recommend_model.py` | Recommend models by memory budget and use case | `--hardware <file>`, `--ram-gb`, `--vram-gb`, `--use`, `--top`, `--json` |
-| `verify_ollama.py` | Check the OpenAI-compatible endpoint and run one inference | `--model <tag>`, `--base`, `--timeout`, `--json` |
+| `detect_hardware.py` | Report OS, CPU, RAM, GPU/VRAM, disk, Ollama status | `--json`, `-o {file}` |
+| `recommend_model.py` | Recommend models by memory budget and use case | `--hardware {file}`, `--ram-gb`, `--vram-gb`, `--use`, `--top`, `--json` |
+| `verify_ollama.py` | Check the OpenAI-compatible endpoint and run one inference | `--model {tag}`, `--base`, `--timeout`, `--json` |
 | `manage_models.py` | Model lifecycle: list, discover, tags, latest, check, pull, update, remove | `--json`, `--timeout`, `--proxy`, `--models-dir`, `--yes`, `--fit-gb`, `--use-hardware`, `--all` |
 | `panel.py` | Local web management panel | `--host`, `--port`, `--no-browser` |
 | `self_update.py` | Update or uninstall Workmummy itself | `--skill-root`, `--repo`, `--ref`, `--yes`, `--dry-run`, `--json` |
@@ -409,7 +409,7 @@ workmummy/
 | Tools are not invoked | Tool Calling disabled | Enable the Tool Calling option and re-save |
 | Output truncated | Context window too small | Raise `OLLAMA_CONTEXT_LENGTH` and the WorkBuddy context setting |
 | `token repeat limit reached` | Model-quality issue, common below 1B | Use a 4B or larger model; this is not a deployment failure |
-| Verification reports `load_timeout` | The model is still being loaded into memory | Raise `--timeout` (for example `--timeout 180`) or run `ollama run <model>` once to warm the weights |
+| Verification reports `load_timeout` | The model is still being loaded into memory | Raise `--timeout` (for example `--timeout 180`) or run `ollama run {model}` once to warm the weights |
 | Very slow generation | Model running on CPU | Check `ollama ps`; reduce model size or quantization |
 | `/v1/models` returns an empty list and `ollama list` shows nothing, although model files exist on disk | The model path is wrong. On Windows the Ollama desktop app stores it in `%LOCALAPPDATA%\Ollama\db.sqlite` (table `settings`, column `models`), which **overrides** the `OLLAMA_MODELS` environment variable. Read the `server config` line in the server log to find the effective value. Run `python scripts/auto_setup.py --repair --yes` to correct it, then restart Ollama. |
 | Model name rejected although `ollama list` shows a similar name | Ollama resolves an implicit `:latest` tag, so `my-model` and `my-model:latest` both work; a wrong base name still fails. |

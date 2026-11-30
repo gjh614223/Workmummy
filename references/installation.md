@@ -72,7 +72,7 @@ import sqlite3
 db = r'%LOCALAPPDATA%\Ollama\db.sqlite'
 con = sqlite3.connect(db, timeout=15)
 con.execute('UPDATE settings SET models = ?',
-            (r'C:\Users\<用户名>\.ollama\models',))
+            (r'C:\Users\{用户名}\.ollama\models',))
 con.commit()
 con.close()
 ```
@@ -87,11 +87,11 @@ Ollama 会把不带标签的模型名解析为 `:latest`。因此 `my-model` 与
 
 ## 3.3 清单文件的两种存放位置（版本比对的前提）
 
-同一个模型目录（`<models-dir>`）下，Ollama 的清单文件存在两种布局：
+同一个模型目录（`{models-dir}`）下，Ollama 的清单文件存在两种布局：
 
 ```
-<models-dir>/manifests-v2/ollama.com/library/<name>/<tag>      ← 0.40.x 起使用
-<models-dir>/manifests/registry.ollama.ai/library/<name>/<tag>  ← 旧版本使用
+{models-dir}/manifests-v2/ollama.com/library/{name}/{tag}      ← 0.40.x 起使用
+{models-dir}/manifests/registry.ollama.ai/library/{name}/{tag}  ← 旧版本使用
 ```
 
 **实测（2026-11-30，本机 Ollama 0.40.19）**：13 个已安装模型中，12 个只有 `manifests-v2` 布局的清单，`qwen3:0.6b` 与 `qwen3.5:4b` 两个模型同时存在两种布局。检查模型是否"有清单"时**必须同时检查两个路径**，只看其中一个会漏判。
@@ -133,7 +133,7 @@ curl -s -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
 
 安装器做四件事：把技能复制到 `~/.workbuddy/skills/workmummy`；生成命令行入口（POSIX 为 `~/.local/bin/workmummy`，Windows 为 `%LOCALAPPDATA%\Workmummy\workmummy.cmd`）；在 Windows 上把该目录加入用户 `PATH` 并注册「应用和功能」卸载项；写安装记录到 `~/.workbuddy/workmummy/install-record.json`。
 
-**卸载默认保留已下载的模型权重**——模型由 Ollama 管理，不属于本技能；需要清理时单独执行 `ollama rm <模型名>`。
+**卸载默认保留已下载的模型权重**——模型由 Ollama 管理，不属于本技能；需要清理时单独执行 `ollama rm {模型名}`。
 
 ## 5. 来源（MLA 格式）
 
