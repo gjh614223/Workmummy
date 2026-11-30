@@ -307,6 +307,7 @@ workbuddy-local-llm-setup/
 | Output truncated | Context window too small | Raise `OLLAMA_CONTEXT_LENGTH` and the WorkBuddy context setting |
 | `token repeat limit reached` | Model-quality issue, common below 1B | Use a 4B or larger model; this is not a deployment failure |
 | Very slow generation | Model running on CPU | Check `ollama ps`; reduce model size or quantization |
+| `/v1/models` returns an empty list and `ollama list` shows nothing, although model files exist on disk | `OLLAMA_MODELS` points to the wrong directory | Read the `server config` line in the Ollama server log to find the effective value; it can differ from the value in the current shell. Correct it to the real model directory and restart the Ollama service. |
 | Configuration changes not applied | Client or tray process still running | Exit WorkBuddy completely, including the tray icon, then restart |
 
 ---

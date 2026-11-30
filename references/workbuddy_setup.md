@@ -51,7 +51,10 @@
 | 输出被截断 | 上下文不足：提高 `OLLAMA_CONTEXT_LENGTH` 并在 WorkBuddy 调大上下文 |
 | 测试成功但对话无反应 | 多为模型实际推理问题；检查显存是否够、模型是否加载 |
 | 改完配置不生效 | 客户端/托盘进程未完全重启 |
+| `/v1/models` 返回空数组、`ollama list` 无模型，但磁盘上有模型文件 | 检查 `OLLAMA_MODELS` 是否指向了错误目录。用 Ollama 服务日志的 `server config` 行确认实际生效值；该值优先于当前 shell 的环境变量。修正为真实模型目录后重启 Ollama 服务。 |
 | 局域网设备无法连接 | Ollama 需设置 `OLLAMA_HOST=0.0.0.0:11434`，且仅在可信网络使用 |
+
+**实测案例（2026-11-30）**：Ollama 服务日志显示 `OLLAMA_MODELS:D:\Downloads`，而 13 个模型清单实际位于 `C:\Users\cingo\.ollama\models\manifests-v2\ollama.com\library\`，`D:\Downloads` 下清单数为 0，导致 `/v1/models` 返回空、WorkBuddy 中已配置的 4 个本地模型均报 404。此类问题的判断依据是服务日志的 `server config` 行，而非当前终端的环境变量（两者可能不同）。
 
 ## 6. 来源（MLA 格式）
 
