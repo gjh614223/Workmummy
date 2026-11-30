@@ -46,7 +46,12 @@ def _chat_completion(base: str, model: str, timeout: int) -> tuple[int, str]:
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, OSError) as exc:
-        return 0, str(exc)
+        text = str(exc)
+        # A large model that is not resident yet needs time to load into memory.
+        # That is a load delay, not an unreachable service.
+        if isinstance(exc, TimeoutError) or "timed out" in text.lower():
+            return 0, "timed out while waiting for the model to load"
+        return 0, text
 
 
 def verify(base: str, model: str, timeout: int = 60) -> dict[str, Any]:
@@ -65,11 +70,26 @@ def verify(base: str, model: str, timeout: int = 60) -> dict[str, Any]:
         })
         result["model_listed"] = model in names if names else None
         if names and model not in names:
-            result["checks"].append({
-                "name": "model name match",
-                "ok": False,
-                "detail": f"'{model}' not in list; model names must match ollama list tag exactly",
-            })
+            # Ollama resolves an implicit ':latest' tag, so 'my-model' and
+            # 'my-model:latest' address the same model. Compare base names
+            # before reporting a mismatch.
+            model_base = model.split(":")[0]
+            implicit = [n for n in names if n.split(":")[0] == model_base]
+            if implicit:
+                result["model_listed"] = True
+                result["checks"].append({
+                    "name": "model name match",
+                    "ok": True,
+                    "detail": (f"'{model}' resolves to '{implicit[0]}' via the implicit "
+                               f"':latest' tag"),
+                })
+            else:
+                result["checks"].append({
+                    "name": "model name match",
+                    "ok": False,
+                    "detail": (f"'{model}' not in list; model names must match the "
+                               f"'ollama list' tag exactly"),
+                })
     else:
         result["checks"].append({
             "name": "OpenAI-compatible /v1/models",
@@ -93,8 +113,14 @@ def verify(base: str, model: str, timeout: int = 60) -> dict[str, Any]:
                        "质量问题，非部署故障。请改用更大模型(如 4B+)或换提示词重试。")
             result["failure_type"] = "model_quality"
         elif status == 0:
-            detail += " | DIAGNOSIS: 无法连接服务，检查 Ollama 是否运行。"
-            result["failure_type"] = "service_unreachable"
+            if "timed out" in body.lower():
+                detail += (" | DIAGNOSIS: 等待模型加载超时。模型首次装载大显存权重时"
+                           "会耗时较久，并非服务不可达。请增大 --timeout（如 180），"
+                           "或先运行 ollama run <模型> 预热后再验证。")
+                result["failure_type"] = "load_timeout"
+            else:
+                detail += " | DIAGNOSIS: 无法连接服务，检查 Ollama 是否运行。"
+                result["failure_type"] = "service_unreachable"
         else:
             result["failure_type"] = "http_error"
         result["checks"].append({

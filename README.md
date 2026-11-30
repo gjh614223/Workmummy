@@ -171,7 +171,7 @@ ollama pull <model-tag>
 python scripts/verify_ollama.py --model <model-tag>
 ```
 
-The script checks the OpenAI-compatible `/v1/models` endpoint and issues a minimal chat completion request. It distinguishes three failure types: `model_quality` (for example, a `token repeat limit` error from a very small model), `service_unreachable`, and `http_error`. A `model_quality` failure does not indicate a deployment fault.
+The script checks the OpenAI-compatible `/v1/models` endpoint and issues a minimal chat completion request. It resolves Ollama's implicit `:latest` tag, so `my-model` is accepted when the service reports `my-model:latest`. It distinguishes four failure types: `model_quality` (for example, a `token repeat limit` error from a very small model), `load_timeout` (the model is still being loaded into memory — raise `--timeout` or pre-warm with `ollama run`), `service_unreachable`, and `http_error`. Only the first three are deployment-relevant; a `model_quality` failure does not indicate a deployment fault.
 
 ### Step 6 — Connect the model to WorkBuddy
 
@@ -318,6 +318,7 @@ workmummy/
 | Tools are not invoked | Tool Calling disabled | Enable the Tool Calling option and re-save |
 | Output truncated | Context window too small | Raise `OLLAMA_CONTEXT_LENGTH` and the WorkBuddy context setting |
 | `token repeat limit reached` | Model-quality issue, common below 1B | Use a 4B or larger model; this is not a deployment failure |
+| Verification reports `load_timeout` | The model is still being loaded into memory, not an unreachable service | Raise `--timeout` (for example `--timeout 180`) or run `ollama run <model>` once to warm the weights into memory |
 | Very slow generation | Model running on CPU | Check `ollama ps`; reduce model size or quantization |
 | `/v1/models` returns an empty list and `ollama list` shows nothing, although model files exist on disk | The model path is wrong. On Windows, the Ollama desktop app stores it in `%LOCALAPPDATA%\Ollama\db.sqlite` (table `settings`, column `models`), which **overrides** the `OLLAMA_MODELS` environment variable. Read the `server config` line in the server log to find the effective value; it can differ from the value in the current shell. Correct it and restart the Ollama service. |
 | Model name rejected although `ollama list` shows a similar name | Ollama resolves an implicit `:latest` tag, so `my-model` and `my-model:latest` both work; a wrong base name still fails. |
