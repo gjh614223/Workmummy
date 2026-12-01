@@ -1,6 +1,6 @@
 ---
 name: workmummy
-description: 把本机变成离线可用的本地大模型服务并接入 WorkBuddy，同时提供模型的全生命周期管理——随时下载官方库最新版本、检测并更新到新版本、卸载模型、一键体检并自动配置个人电脑（检测硬件、修复模型目录、选型、部署、写入 WorkBuddy 配置）、本地网页管理面板、以及 Workmummy 自身的版本更新与卸载。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型""下载最新模型""更新模型""卸载模型""管理本地模型""打开模型面板""更新 Workmummy""卸载 Workmummy"等需求时使用本技能。
+description: 把本机变成离线可用的本地大模型服务并接入 WorkBuddy，同时提供模型的全生命周期管理——随时下载官方库最新版本、检测并更新到新版本、卸载模型、一键体检并自动配置个人电脑（检测硬件、修复模型目录、选型、部署、写入 WorkBuddy 配置）、WorkBuddy 内置的模型下载管理界面（MCP：选择配置模型与存储位置、开始/暂停/取消下载、查看进度速度状态错误、已下载列表）、本地网页管理面板、以及 Workmummy 自身的版本更新与卸载。当用户提出"部署本地大模型""本地跑模型""接入 Ollama""根据电脑配置推荐模型""离线/隐私运行模型""零成本用模型""下载最新模型""更新模型""卸载模型""管理本地模型""打开模型下载管理器""管理模型下载""查看下载进度""配置模型存储位置""打开模型面板""更新 Workmummy""卸载 Workmummy"等需求时使用本技能。
 agent_created: true
 version: 1.1.3
 license: MIT
@@ -131,13 +131,41 @@ python scripts/manage_models.py remove qwen3:8b --yes   # 卸载模型
 - 自定义模型（非官方库命名空间）无法比对，如实标记为"无法比对 / 非官方库模型"，不要猜测。
 - 破坏性操作（`remove`、覆盖式 `update`、`pull`）必须带 `--yes`；脚本在缺少 `--yes` 时只输出待确认清单并以退出码 10 结束。
 
-### 步骤 8：本地管理面板
+### 步骤 8：WorkBuddy 内置下载管理界面（MCP）
+
+WorkBuddy 通过 `~/.workbuddy/mcp.json` 自动加载 `workmummy` MCP 服务器（`scripts/model_manager_mcp.py`）。该服务器是由 WorkBuddy 主进程拉起的 stdio 子进程：主程序启动时自动加载，运行期间持续可用，主程序退出时 stdin 关闭、服务器随即停止全部下载并退出。它不打开独立窗口，不阻塞 WorkBuddy 原有操作。
+
+当用户要求"打开模型下载管理器""管理模型下载""查看下载进度""配置模型存储位置"等时，使用下列 MCP 工具（前缀 `mcp__workmummy__`），并在对话中用表格/进度条把结果可视化：
+
+| 工具 | 用途 | 关键参数 |
+|---|---|---|
+| `models_list` | 已下载模型列表（名称、体积、manifest 状态、模型目录） | 无 |
+| `models_catalog` | 官方库可下载模型家族 | `timeout` |
+| `models_tags` | 某家族全部 tag（体积、发布时间） | `model` |
+| `download_start` | 后台开始下载，返回任务 ID | `model`（精确 tag） |
+| `download_status` | 查看进度%、速度、剩余时间、状态、错误信息 | `task_id`（可选） |
+| `download_pause` | 暂停正在下载的任务 | `task_id` |
+| `download_resume` | 恢复暂停/失败/已取消的任务 | `task_id` |
+| `download_cancel` | 取消任务 | `task_id` |
+| `storage_info` | 查看当前模型存储目录与 `OLLAMA_MODELS` | 无 |
+| `storage_set` | 保存模型存储目录到配置（需重启 Ollama 生效） | `path` |
+
+使用规范：
+
+1. **开始下载前先确认**：`download_start` 会实际占用带宽和磁盘，须先向用户报出模型名与体积并取得同意。
+2. **状态透明**：`download_status` 返回的 `state`（queued/running/paused/completed/failed/cancelled）、`progress`、`speed`、`eta`、`error` 必须如实展示，不得隐藏错误。
+3. **暂停/取消的语义**：Ollama 的 `pull` 不支持真正的断点暂停；`download_pause` 终止底层进程并标记 paused，`download_resume` 会重新开始该 pull（Ollama 自身会复用已缓存的分层，不会从头下载全部字节）。须向用户说明这一实现边界。
+4. **存储位置**：`storage_set` 只把路径写入 `~/.workbuddy/workmummy/config.json`，不修改 Ollama 数据库，也不伪造 `OLLAMA_MODELS` 已生效；须提示用户重启 Ollama 后才会生效。
+5. **界面呈现**：用 `show_widget` 把 `download_status` 的任务列表渲染为进度条与状态徽标，把 `models_list` 渲染为表格；错误信息用醒目样式单独列出，不自动消失。
+6. **生命周期**：不自行启动该 MCP 服务器进程，也不把它当作独立程序运行；它由 WorkBuddy 管理。若工具不可用，提示用户完全退出 WorkBuddy（含托盘）后重启，使 `mcp.json` 生效。
+
+### 步骤 8b：本地管理面板（可选，独立浏览器）
 
 ```bash
 python scripts/panel.py            # 启动并自动打开浏览器
 ```
 
-面板功能：环境状态总览、本地模型列表（含"是否有新版本"标记）、按模型名查询可用版本并下载最新、卸载模型、检查全部模型更新、一键体检并接入、查看技能自身版本。仅监听 `127.0.0.1`，默认端口 8777（`--port` 可改）。面板中的下载与卸载操作会在后台执行，输出实时显示在"任务输出"区。
+面板功能：环境状态总览、本地模型列表（含"是否有新版本"标记）、按模型名查询可用版本并下载最新、卸载模型、检查全部模型更新、一键体检并接入、查看技能自身版本。仅监听 `127.0.0.1`，默认端口 8777（`--port` 可改）。面板中的下载与卸载操作会在后台执行，输出实时显示在"任务输出"区。此面板是独立程序，与上一节的 MCP 内置界面二选一使用。
 
 ### 步骤 9：技能自身更新与卸载
 
@@ -164,6 +192,7 @@ python scripts/installer.py status            # 安装状态
 - `recommend_model.py`：按硬件档位与用途推荐模型，输出命令与许可证。
 - `verify_ollama.py`：验证 Ollama OpenAI 兼容接口与推理，区分四类故障。
 - `manage_models.py`：模型仓库管理——列表、发现最新版本、检查更新、下载、卸载。
+- `model_manager_mcp.py`：WorkBuddy 内置下载管理界面的 MCP stdio 服务器，随主程序加载/停止，提供下载控制与状态查询工具。
 - `panel.py`：本地网页管理面板（仅监听 127.0.0.1）。
 - `self_update.py`：技能自身的版本检查、更新与卸载。
 - `installer.py`：安装 / 卸载 / 状态查询，跨平台。

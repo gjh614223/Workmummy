@@ -17,6 +17,7 @@ Workmummy turns a local computer into a private, offline-capable large-language-
 | Detect and apply model updates | `manage_models.py check` / `update` |
 | Uninstall a model | `manage_models.py remove` |
 | Auto-configure the personal computer | `auto_setup.py --repair --deploy --connect --yes` |
+| In-app download manager | `model_manager_mcp.py` — MCP stdio server loaded by WorkBuddy, with download control, progress and storage management |
 | Graphical management | `panel.py` — a local web panel on `127.0.0.1:8777` |
 | Update / uninstall the plugin itself | `self_update.py`, `installer.py` |
 
@@ -173,7 +174,26 @@ The installer creates a `workmummy` entry point. On Windows this is `%LOCALAPPDA
 | `workmummy version` | Show version information |
 | `workmummy uninstall` | Remove Workmummy (keeps downloaded model weights) |
 
-### 4.3 Local management panel
+### 4.3 In-app download manager (MCP)
+
+`scripts/model_manager_mcp.py` is registered in `~/.workbuddy/mcp.json` as a stdio MCP server named `workmummy`. WorkBuddy starts it as a child process when the host launches and terminates it when the host exits; it owns no window and does not block normal WorkBuddy operation. This is the integration path that satisfies host-bound lifecycle — WorkBuddy does not publish an API for injecting panels into its main window.
+
+Ask in WorkBuddy chat, for example "open the model download manager" or "show download progress", and the assistant calls these tools and renders the result in the conversation:
+
+| Tool | Purpose |
+|---|---|
+| `models_list` | installed models with size and manifest status |
+| `models_catalog` / `models_tags` | discover downloadable families and tags |
+| `download_start` | start a background pull; returns a task id |
+| `download_status` | state, progress %, speed, ETA and errors |
+| `download_pause` / `download_resume` / `download_cancel` | control a task |
+| `storage_info` / `storage_set` | inspect and save the model directory |
+
+Two implementation boundaries are reported honestly to the user: (1) Ollama has no true resumable pause, so `download_pause` terminates the pull process and `download_resume` restarts it (Ollama reuses cached layers); (2) `storage_set` writes `~/.workbuddy/workmummy/config.json` only — Ollama reads `OLLAMA_MODELS` at process start, so a restart is required and the server never edits the Ollama database.
+
+A full client exit (including the tray process) and relaunch is required for a newly added `mcp.json` entry to be loaded. To remove the integration, delete the `workmummy` entry from `mcp.json`; no client files are modified.
+
+### 4.4 Local management panel
 
 ```bash
 python scripts/panel.py          # or: workmummy panel
@@ -440,6 +460,7 @@ workmummy/
 │   ├── panel.py                  # Local management panel
 │   ├── self_update.py            # Plugin self-update and self-uninstall
 │   ├── installer.py              # Cross-platform installer and uninstaller
+│   ├── model_manager_mcp.py      # MCP stdio server for the in-app download manager
 │   └── workmummy_launcher.py     # Entry point for the standalone executable
 ├── workmummy.spec                # PyInstaller build specification
 ├── dist/
