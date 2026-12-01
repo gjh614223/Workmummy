@@ -99,7 +99,7 @@ To share the skill within a single project instead of across all projects, place
 
 ```powershell
 # Download the executable from the repository
-irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/dist/workmummy.exe -OutFile workmummy.exe
+irm https://raw.githubusercontent.com/gjh614223/Workmummy/650eac8070e092d5cd99a71c30239b0a41e87f12/dist/workmummy.exe -OutFile workmummy.exe
 
 # Verify it runs
 .\workmummy.exe version
