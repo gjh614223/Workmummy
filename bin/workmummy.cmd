@@ -55,6 +55,10 @@ shift
 set "SCRIPT="
 set "SUB="
 set "EXTRA="
+if /I "%CMD%"=="install"      set "SCRIPT=%SCRIPTS_DIR%\installer.py"
+if /I "%CMD%"=="install"      set "SUB=install"
+if /I "%CMD%"=="status"       set "SCRIPT=%SCRIPTS_DIR%\installer.py"
+if /I "%CMD%"=="status"       set "SUB=status"
 if /I "%CMD%"=="setup"        set "SCRIPT=%SCRIPTS_DIR%\auto_setup.py"
 if /I "%CMD%"=="doctor"       set "SCRIPT=%SCRIPTS_DIR%\auto_setup.py"
 if /I "%CMD%"=="doctor"       set "EXTRA=--check-only"
@@ -96,6 +100,8 @@ echo.
 echo Usage: workmummy ^<command^> [arguments...]
 echo.
 echo Commands:
+echo   install           install or update the Workmummy skill in WorkBuddy
+echo   status            show the current installation status
 echo   setup             one-command auto-configuration (detect -^> select -^> deploy -^> connect)
 echo   doctor            diagnostics only, changes nothing
 echo   models            model lifecycle ^(list / discover / tags / latest / pull / update / remove^)

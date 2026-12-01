@@ -106,7 +106,16 @@ irm https://raw.githubusercontent.com/gjh614223/Workmummy/650eac8070e092d5cd99a7
 .\workmummy.exe doctor
 ```
 
+**Double-click behaviour.** Double-clicking `workmummy.exe` opens an interactive menu instead of printing help and closing the window. Choose `1` to install or update the skill, `2` to check installation status, `3` to run diagnostics, `4` to open the panel, or `5` to show the version. After each action the window waits for Enter before returning to the menu, so status and error messages stay visible. The window closes only when you choose `0`. Scripted calls are unaffected: passing any argument (for example `workmummy.exe doctor`) runs that command directly without the menu, and a no-argument call whose stdin is not interactive prints help and exits as before.
+
 The executable also embeds a copy of the skill scripts and the version file. When a skill installation is present it runs the on-disk scripts, so updates to the scripts take effect without rebuilding the executable. If no installed skill is found it falls back to the embedded copy; in that fallback the self-update and self-uninstall commands have no installed skill directory to act on. To place it on `PATH`, copy it into a directory that is already on `PATH`, for example `%LOCALAPPDATA%\workmummy\workmummy.exe`. On Windows the `.exe` takes precedence over `workmummy.cmd` when both exist in the same directory.
+
+To install the skill from the command line instead of the menu:
+
+```powershell
+.\workmummy.exe install    # install / update the skill in WorkBuddy
+.\workmummy.exe status     # show the current installation status
+```
 
 To rebuild it from source, install PyInstaller and run:
 
@@ -147,6 +156,8 @@ The installer creates a `workmummy` entry point. On Windows this is `%LOCALAPPDA
 
 | Command | Effect |
 |---|---|
+| `workmummy install` | Install or update the Workmummy skill in WorkBuddy |
+| `workmummy status` | Show installation status (skill directory, version, entry point) |
 | `workmummy setup` | One-command auto-configuration: diagnose → repair → select → deploy → connect → verify |
 | `workmummy doctor` | Diagnostics only; changes nothing |
 | `workmummy models list` | List installed models with manifest status |

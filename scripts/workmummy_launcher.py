@@ -11,6 +11,11 @@ in the Workmummy scripts.  Two invocation forms are supported:
 Scripts are executed from disk with ``runpy`` so ``__file__`` keeps pointing at
 the real skill directory.  A copy of the scripts is embedded in the executable
 as a fallback for standalone distribution.
+
+Double-click behaviour (Windows): with no arguments and an interactive stdin,
+the program shows an interactive menu instead of printing help and exiting
+immediately.  This keeps status and error messages visible instead of the
+console window flashing and disappearing.
 """
 from __future__ import annotations
 
@@ -24,6 +29,8 @@ USAGE = """Workmummy - WorkBuddy local LLM management tool (standalone)
 Usage: workmummy.exe <command> [arguments...]
 
 Commands:
+  install           install or update the Workmummy skill in WorkBuddy
+  status            show the current installation status
   setup             one-command auto-configuration (detect -> select -> deploy -> connect)
   doctor            diagnostics only, changes nothing
   models            model lifecycle (list / tags / latest / pull / update / remove)
@@ -34,12 +41,16 @@ Commands:
   uninstall         remove this skill (downloaded models are kept)
 
 Examples:
+  workmummy.exe install
+  workmummy.exe status
   workmummy.exe doctor
   workmummy.exe models list
   workmummy.exe version
 """
 
 DISPATCH = {
+    "install": ("installer.py", ["install"]),
+    "status": ("installer.py", ["status"]),
     "setup": ("auto_setup.py", []),
     "doctor": ("auto_setup.py", ["--check-only"]),
     "models": ("manage_models.py", []),
@@ -49,6 +60,21 @@ DISPATCH = {
     "version": ("self_update.py", ["version"]),
     "uninstall": ("self_update.py", ["uninstall"]),
 }
+
+MENU = """
+============================================================
+  Workmummy - WorkBuddy local LLM management tool
+============================================================
+
+  1) Install / update the Workmummy skill
+  2) Show installation status
+  3) Run environment diagnostics (doctor)
+  4) Open the local management panel
+  5) Show version
+  0) Exit
+
+  Type a number and press Enter.
+"""
 
 
 def _configure_streams() -> None:
@@ -118,6 +144,63 @@ def run_script(script: Path, args: list[str]) -> int:
     return 0
 
 
+def _run_command(cmd: str, extra: list[str] | None = None) -> int:
+    """Dispatch one menu command and return its exit code."""
+    if cmd not in DISPATCH:
+        print(f"Error: unknown subcommand '{cmd}'", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+    root = find_skill_root()
+    script_name, prefix = DISPATCH[cmd]
+    return run_script(root / "scripts" / script_name, prefix + (extra or []))
+
+
+def _pause(message: str = "Press Enter to continue...") -> None:
+    """Keep the console window open so status/errors stay visible."""
+    try:
+        input(message)
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def _interactive_menu() -> int:
+    """Double-click entry: loop over a menu, never exit on a single action.
+
+    Each command runs, its output stays on screen, and control returns to the
+    menu.  The window closes only when the user chooses Exit.
+    """
+    actions = {
+        "1": ("install", []),
+        "2": ("status", []),
+        "3": ("doctor", []),
+        "4": ("panel", []),
+        "5": ("version", []),
+    }
+    while True:
+        print(MENU)
+        try:
+            choice = input("Select [0]: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if choice in ("0", "", "q", "Q", "exit", "quit"):
+            return 0
+        if choice in actions:
+            cmd, extra = actions[choice]
+            print(f"\n--- {cmd} ---")
+            try:
+                rc = _run_command(cmd, extra)
+            except SystemExit as exc:
+                rc = exc.code if isinstance(exc.code, int) else 1
+            except Exception as exc:  # keep unexpected errors visible
+                print(f"\n[ERROR] {type(exc).__name__}: {exc}", file=sys.stderr)
+                rc = 1
+            print(f"\n--- {cmd} finished (exit code {rc}) ---")
+            _pause()
+        else:
+            print("Invalid selection. Please enter 0-5.")
+
+
 def main() -> int:
     argv = sys.argv[1:]
 
@@ -135,19 +218,22 @@ def main() -> int:
                 candidate = root / "scripts" / candidate.name
         return run_script(candidate, argv[1:])
 
-    if not argv or argv[0].lower() in ("-h", "--help", "help"):
+    # Double-click with no arguments on an interactive console: show the menu.
+    # Non-interactive callers (scripts, pipes) still get help and exit 0.
+    # WORKMUMMY_INTERACTIVE=1 forces the menu even without a tty (useful in
+    # constrained terminals and for automated testing).
+    if not argv:
+        forced = os.environ.get("WORKMUMMY_INTERACTIVE", "") in ("1", "true", "yes")
+        if forced or (sys.stdin is not None and sys.stdin.isatty()):
+            return _interactive_menu()
         print(USAGE)
         return 0
 
-    cmd = argv[0].lower()
-    if cmd not in DISPATCH:
-        print(f"Error: unknown subcommand '{argv[0]}'", file=sys.stderr)
-        print(USAGE, file=sys.stderr)
-        return 2
+    if argv[0].lower() in ("-h", "--help", "help"):
+        print(USAGE)
+        return 0
 
-    root = find_skill_root()
-    script_name, prefix = DISPATCH[cmd]
-    return run_script(root / "scripts" / script_name, prefix + argv[1:])
+    return _run_command(argv[0].lower(), argv[1:])
 
 
 if __name__ == "__main__":

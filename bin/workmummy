@@ -11,6 +11,8 @@ Workmummy — WorkBuddy 本地大模型管理工具
 用法: workmummy <命令> [参数...]
 
 命令:
+  install           安装或更新 WorkBuddy 中的 Workmummy 技能
+  status            显示当前安装状态
   setup             一键自动配置本机（检测硬件→选型→部署→写入 WorkBuddy）
   doctor            仅体检，不做任何修改
   models            模型仓库管理（list/tags/latest/pull/update/remove）
@@ -106,6 +108,8 @@ shift
 
 script=""
 case "$cmd" in
+    install)      script="$SCRIPTS_DIR/installer.py";  set -- install "$@" ;;
+    status)       script="$SCRIPTS_DIR/installer.py";  set -- status "$@" ;;
     setup)        script="$SCRIPTS_DIR/auto_setup.py" ;;
     doctor)       script="$SCRIPTS_DIR/auto_setup.py";   set -- --check-only "$@" ;;
     models)       script="$SCRIPTS_DIR/manage_models.py" ;;
