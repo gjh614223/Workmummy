@@ -93,7 +93,29 @@ Repository names on GitHub are case-sensitive in raw-file URLs. Use the exact sp
 
 To share the skill within a single project instead of across all projects, place the folder in `{project}/.workbuddy/skills/` and commit it to that project's repository.
 
-### 3.4 Activation — does WorkBuddy need to be closed?
+### 3.4 Option D — Standalone executable on Windows (no Python required)
+
+`dist/workmummy.exe` is a single-file build (about 9.8 MB) that embeds a Python 3.13 runtime. It runs on Windows without a system Python installation, so it is suitable for machines where Python is absent or cannot be installed.
+
+```powershell
+# Download the executable from the repository
+irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/dist/workmummy.exe -OutFile workmummy.exe
+
+# Verify it runs
+.\workmummy.exe version
+.\workmummy.exe doctor
+```
+
+The executable also embeds a copy of the skill scripts and the version file. When a skill installation is present it runs the on-disk scripts, so updates to the scripts take effect without rebuilding the executable. If no installed skill is found it falls back to the embedded copy; in that fallback the self-update and self-uninstall commands have no installed skill directory to act on. To place it on `PATH`, copy it into a directory that is already on `PATH`, for example `%LOCALAPPDATA%\workmummy\workmummy.exe`. On Windows the `.exe` takes precedence over `workmummy.cmd` when both exist in the same directory.
+
+To rebuild it from source, install PyInstaller and run:
+
+```bash
+python -m pip install pyinstaller
+python -m PyInstaller --clean --distpath dist --workpath build workmummy.spec
+```
+
+### 3.5 Activation — does WorkBuddy need to be closed?
 
 | Question | Answer |
 |---|---|
@@ -121,7 +143,7 @@ Ask in natural language; the skill runs the same scripts:
 
 ### 4.2 Command line
 
-The installer creates a `workmummy` entry point.
+The installer creates a `workmummy` entry point. On Windows this is `%LOCALAPPDATA%\workmummy\workmummy.cmd`; if `workmummy.exe` is also present in that directory (see section 3.4), Windows resolves `workmummy` to the `.exe` because executable files take precedence over batch files. On macOS/Linux the entry point is `~/.local/bin/workmummy`.
 
 | Command | Effect |
 |---|---|
@@ -406,7 +428,11 @@ workmummy/
 │   ├── manage_models.py          # Model lifecycle management
 │   ├── panel.py                  # Local management panel
 │   ├── self_update.py            # Plugin self-update and self-uninstall
-│   └── installer.py              # Cross-platform installer and uninstaller
+│   ├── installer.py              # Cross-platform installer and uninstaller
+│   └── workmummy_launcher.py     # Entry point for the standalone executable
+├── workmummy.spec                # PyInstaller build specification
+├── dist/
+│   └── workmummy.exe             # Standalone Windows executable (no Python needed)
 ├── references/
 │   ├── model_catalog.md          # Model catalog, hardware tiers, licenses, MLA citations
 │   ├── installation.md           # Ollama installation and environment variables
@@ -444,6 +470,8 @@ workmummy/
 | The local service is reported as unreachable although Ollama is running | A proxy environment variable without `NO_PROXY` sends `127.0.0.1` requests to the proxy | Workmummy bypasses the proxy for local endpoints; if you use your own scripts, add `NO_PROXY=127.0.0.1,localhost` |
 | `ollama` is reported as not installed although Ollama is installed | The executable is not on `PATH` | Workmummy also looks in the standard install locations; on Windows the desktop build lives in `%LOCALAPPDATA%\Programs\Ollama\ollama.exe` |
 | `workmummy` is not recognised as a command | The entry point was not created, or the terminal was opened before installation | Re-run the installer; open a new terminal so the updated `PATH` takes effect |
+| `workmummy.exe` reports `ModuleNotFoundError` for a standard-library module such as `urllib.error` | The build predates the explicit hidden-import list | Rebuild with `workmummy.spec`, which declares the modules loaded dynamically through `runpy` |
+| `workmummy.exe` shows mojibake or raises `UnicodeEncodeError` on `✓` | PyInstaller ignores `PYTHONIOENCODING`/`PYTHONUTF8`; the console falls back to a legacy code page | Use a build that calls `_configure_streams()` in the launcher, or set `PYTHONIOENCODING=utf-8` in the environment |
 | Configuration changes not applied | Client or tray process still running | Exit WorkBuddy completely, including the tray icon, then restart |
 
 ---

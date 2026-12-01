@@ -9,6 +9,9 @@ hardware.json
 *.log
 *.zip
 
+# PyInstaller build intermediates (dist/workmummy.exe is kept as a deliverable)
+build/
+
 # Editors / OS
 .vscode/
 .idea/
