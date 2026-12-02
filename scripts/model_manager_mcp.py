@@ -96,6 +96,22 @@ class Task:
                 setattr(self, key, value)
             self.updated_at = time.time()
 
+    def update_progress(self, **fields: Any) -> None:
+        """Update live download metrics without clobbering a terminal status.
+
+        The background reader can still deliver buffered output right after the
+        user pauses or cancels a task.  Overwriting "Paused by user" with a
+        stale progress line would hide the real state, so terminal states
+        (paused / cancelled / completed / failed) keep their detail text.
+        """
+        with self.lock:
+            if self.state in ("paused", "cancelled", "completed", "failed"):
+                self.updated_at = time.time()
+                return
+            for key, value in fields.items():
+                setattr(self, key, value)
+            self.updated_at = time.time()
+
 
 TASKS: dict[str, Task] = {}
 TASKS_LOCK = threading.RLock()
@@ -121,11 +137,20 @@ _ETA_RE = re.compile(r"(\d+m\s*\d+s|\d+s|\d+m)", re.I)
 # They must be removed before the text is shown in a UI widget.
 _ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 _CONTROL_RE = re.compile(r"[\r\x00-\x08\x0b\x0c\x0e-\x1f]")
+# Braille spinner glyphs (⠹ ⠸ …) and block progress-bar glyphs (█ ░ …).
+_BAR_RE = re.compile(r"[\u2580-\u259f\u2800-\u28ff]")
+_WS_RE = re.compile(r"\s+")
+# Ollama phase phrases, used to derive a readable one-line status.
+_PHASE_RE = re.compile(
+    r"(pulling manifest|pulling [0-9a-f]{4,}|verifying sha256 digest"
+    r"|writing manifest|removing any unused layers|success)")
 
 
 def _clean(line: str) -> str:
     text = _ANSI_RE.sub("", line)
     text = _CONTROL_RE.sub("", text)
+    text = _BAR_RE.sub(" ", text)
+    text = _WS_RE.sub(" ", text)
     return text.strip()
 
 
@@ -143,9 +168,16 @@ def _parse_progress(line: str, task: Task) -> None:
     if eta:
         updates["eta"] = eta.group(1)
     if clean:
-        updates["detail"] = clean[-300:]
+        # Prefer a clean phase phrase ("pulling manifest", "verifying sha256
+        # digest", …) over the raw stream, which repeats spinner frames and
+        # ends mid-word. Fall back to the tail of the cleaned text.
+        phases = _PHASE_RE.findall(clean)
+        if phases:
+            updates["detail"] = phases[-1]
+        else:
+            updates["detail"] = clean[-160:]
     if updates:
-        task.update(**updates)
+        task.update_progress(**updates)
         persist()
 
 
@@ -440,15 +472,17 @@ def handle(req: dict[str, Any]) -> dict[str, Any] | None:
                 "code": -32601, "message": f"unknown tool: {name}"}}
         try:
             result = handler(arguments)
+            # MCP 规定文本内容项的字段名为 "text"（不是 "content"），
+            # 写错会导致宿主把工具结果渲染成空白。
             return {"jsonrpc": "2.0", "id": req_id, "result": {
                 "content": [{"type": "text",
-                             "content": json.dumps(result, ensure_ascii=False, indent=2)}],
+                             "text": json.dumps(result, ensure_ascii=False, indent=2)}],
                 "isError": bool(result.get("error")),
             }}
         except Exception as exc:  # surface errors to the UI instead of crashing
             return {"jsonrpc": "2.0", "id": req_id, "result": {
                 "content": [{"type": "text",
-                             "content": json.dumps(
+                             "text": json.dumps(
                                  {"error": f"{type(exc).__name__}: {exc}"},
                                  ensure_ascii=False)}],
                 "isError": True,
