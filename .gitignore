@@ -15,6 +15,7 @@ hardware.json
 build/
 # onedir 构建目录不入库，只保留打包好的 zip
 dist/workmummy/
+dist/workmummy-standalone-win64/
 
 # Editors / OS
 .vscode/
