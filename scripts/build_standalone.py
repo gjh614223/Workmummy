@@ -45,11 +45,38 @@ def build() -> Path:
     return DIST / APP_NAME
 
 
+INSTALL_BAT = """@echo off
+setlocal
+cd /d "%~dp0"
+if not exist "workmummy\\workmummy.exe" (
+  echo.
+  echo  [ERROR] workmummy\\workmummy.exe not found.
+  echo  Please extract the ENTIRE zip, then double-click install.bat.
+  echo  Do NOT copy workmummy.exe out of the folder - it needs _internal\\ beside it.
+  echo.
+  pause
+  exit /b 1
+)
+echo.
+echo  Installing Workmummy into WorkBuddy...
+echo.
+"workmummy\\workmummy.exe" install
+echo.
+echo  --- Installation finished. Read the result above. ---
+echo  Then fully quit WorkBuddy (including the tray icon) and restart it.
+echo.
+pause
+"""
+
+
 def pack(source: Path) -> Path:
-    """把 onedir 目录打成 zip，压缩包内保留 workmummy/ 顶层目录。"""
+    """把 onedir 目录打成 zip，顶层附 install.bat 一键安装入口。"""
     out = DIST / ZIP_NAME
     count = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        # 一键安装入口放在 zip 顶层，解压后双击即可，无需手动找 exe。
+        zf.writestr("install.bat", INSTALL_BAT.replace("\n", "\r\n"))
+        count += 1
         for item in sorted(source.rglob("*")):
             if item.is_file():
                 zf.write(item, Path(APP_NAME) / item.relative_to(source))

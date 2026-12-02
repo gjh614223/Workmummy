@@ -105,11 +105,18 @@ To share the skill within a single project instead of across all projects, place
 # Download the distribution archive and unpack it
 irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/dist/workmummy-standalone-win64.zip -OutFile workmummy-standalone-win64.zip
 Expand-Archive workmummy-standalone-win64.zip -DestinationPath . -Force
+```
 
-# Verify it runs
+**Easiest install:** after extracting, double-click **`install.bat`** in the unpacked folder. It installs the skill, waits for Enter so the result stays on screen, then tells you to restart WorkBuddy. No command line and no hunting for the executable.
+
+Alternatively run it yourself:
+
+```powershell
 .\workmummy\workmummy.exe version
 .\workmummy\workmummy.exe doctor
 ```
+
+**Important — do not copy `workmummy.exe` on its own.** This is an onedir build: the executable loads `python313.dll` and other runtime files from the `_internal\` folder beside it. Running the `.exe` by itself produces `Failed to load Python DLL ...\_internal\python313.dll` and exits immediately. Always run it from inside the extracted `workmummy\` folder, or use `install.bat`.
 
 **Why a folder and not a single .exe.** An earlier build shipped one self-extracting `.exe`. On Windows machines with endpoint protection enabled, that build failed to start: the extractor could not write its bundled `VCRUNTIME140.dll` into the temporary directory and aborted with `Failed to extract VCRUNTIME140.dll: Permission denied`. The copy in the repository kept working only because it had already been vetted, so a freshly downloaded copy did not run. The current build keeps the runtime libraries on disk next to the executable instead of extracting them at every start, which removes the failure mode entirely. Keep `workmummy.exe` and its `_internal\` folder together — moving the executable on its own breaks it.
 
