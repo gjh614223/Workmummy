@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.1.3 · Skill code licensed under MIT · Last verified 30 November 2026**
+**Version 1.2.0 · Skill code licensed under MIT · Last verified 2 December 2026**
 
 ---
 
@@ -62,7 +62,10 @@ The installer downloads the repository archive, copies the skill into `~/.workbu
 
 - creates a command-line entry point — `~/.local/bin/workmummy` on macOS/Linux, `%LOCALAPPDATA%\Workmummy\workmummy.cmd` on Windows;
 - on Windows, adds that directory to the user `PATH` and registers an uninstall entry under *Settings → Apps → Workmummy*;
+- registers the `workmummy` MCP server in `~/.workbuddy/mcp.json`, so WorkBuddy loads the in-app download manager on startup; the previous file is backed up as `mcp.json.bak` and any other MCP entries are left untouched;
 - writes an installation record to `~/.workbuddy/workmummy/install-record.json`.
+
+Uninstalling reverses all of it, including the MCP entry. A failed MCP registration never blocks the installation — the skill works without it.
 
 Review the script source in the repository root before executing it; piping a remote script into a shell executes code from the network. Use `install.sh --local` / `install.ps1 -Local` to install from a source tree you have already downloaded.
 
