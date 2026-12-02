@@ -44,6 +44,8 @@ SKILLS_BASE = Path.home() / ".workbuddy" / "skills"
 RECORD_DIR = Path.home() / ".workbuddy" / DEFAULT_SKILL_NAME
 RECORD_FILE = RECORD_DIR / "install-record.json"
 SKIP_DIRS = {".git", ".backup", "__pycache__", "dist", ".venv"}
+# 正在运行时会被系统锁定的文件类型：可执行程序本体和它已加载的运行库。
+LOCKED_TOLERATED_SUFFIXES = {".exe", ".dll", ".pyd"}
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Workmummy"
 
 
@@ -128,48 +130,136 @@ def copy_skill(target: Path) -> dict[str, Any]:
             continue
         dest = target / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
-        copied += 1
+        # 源与目标是同一个文件时直接跳过：从独立程序运行时，安装器读的就是
+        # 已安装技能目录里的脚本，再把它复制回自己会因文件占用而失败。
+        try:
+            if src.resolve() == dest.resolve():
+                skipped += 1
+                continue
+        except OSError:
+            pass
+        try:
+            shutil.copy2(src, dest)
+            copied += 1
+        except OSError as exc:
+            # Windows 会锁定正在运行的 exe 以及它已加载的 DLL/PYD，无法覆盖。
+            # 这些文件属于独立程序自身，跳过即可：本次安装用新文件，其余保持
+            # 旧版本，下次安装（程序未运行时）再补齐。
+            if rel.suffix.lower() in LOCKED_TOLERATED_SUFFIXES:
+                skipped += 1
+                continue
+            raise exc
     return {"copied": copied, "skipped": skipped, "target": str(target)}
 
 
+STANDALONE_DIR_NAME = "workmummy-standalone"
+
+
+def standalone_source_dir() -> Path | None:
+    """定位独立程序的源目录。
+
+    构建产物是 onedir 布局：dist/workmummy/workmummy.exe 与同级的
+    _internal/ 运行库目录。onefile 布局则只有一个 exe 文件。
+    """
+    if getattr(sys, "frozen", False):
+        # 冻结运行时 sys.executable 指向 exe 自身；onedir 下它与 _internal/ 同级，
+        # 所以整个可分发单元就是 exe 所在的目录。
+        return Path(sys.executable).parent
+    dist = SKILL_ROOT / "dist"
+    onedir = dist / DEFAULT_SKILL_NAME
+    if (onedir / f"{DEFAULT_SKILL_NAME}.exe").exists():
+        return onedir
+    if (dist / f"{DEFAULT_SKILL_NAME}.exe").exists():
+        return dist / f"{DEFAULT_SKILL_NAME}.exe"
+    return None
+
+
+def _copy_standalone(source: Path, dest: Path) -> tuple[bool, str]:
+    """把独立程序复制到 dest，覆盖旧版本。
+
+    dest 可能是"上一版遗留的同名单文件"（例如旧的单文件 workmummy.exe），
+    这时必须先删掉同名文件才能建目录。
+    """
+    if dest.exists() and not dest.is_dir():
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copytree(source, dest, dirs_exist_ok=True)
+        return True, f"独立程序：{dest / (DEFAULT_SKILL_NAME + '.exe')}"
+    except (OSError, shutil.Error) as exc:
+        # 目标里可能有正在运行的独立程序，其 exe 与已加载的 DLL 会被系统锁定。
+        # 逐文件覆盖：能覆盖的先覆盖，被占用的保留旧版本，下次安装再补齐。
+        copied = 0
+        failed = 0
+        for item in source.rglob("*"):
+            if item.is_dir():
+                continue
+            target_item = dest / item.relative_to(source)
+            target_item.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(item, target_item)
+                copied += 1
+            except OSError:
+                failed += 1
+        if copied:
+            note = f"独立程序：{dest / (DEFAULT_SKILL_NAME + '.exe')}"
+            if failed:
+                note += f"（{failed} 个运行中的文件未更新，下次安装补齐）"
+            return True, note
+        return False, f"独立程序分发失败（目标可能被占用，请关闭正在运行的 workmummy 后重试）：{exc}"
+
+
 def distribute_standalone_exe(target: Path) -> tuple[bool, str]:
-    """把独立 exe 分发到技能 bin 目录。
+    """把独立程序分发到技能 bin 目录。
 
     dist/ 在复制技能文件时被跳过（构建产物不该污染源码树），但用户双击
     exe 时用的是技能目录里的那份。这里显式补齐，并保持与构建产物一致。
 
-    从源码树运行时用 dist/ 下的构建产物；从冻结的 exe 运行时，exe 自身
-    就是那个独立程序（sys.executable 指向它自己），直接复制过去。
+    onedir 布局必须整目录复制：exe 依赖同级的 _internal/ 运行库，单独
+    复制 exe 会因为缺少 DLL 而无法启动。
     """
-    if getattr(sys, "frozen", False):
-        source = Path(sys.executable)
-    else:
-        source = SKILL_ROOT / "dist" / f"{DEFAULT_SKILL_NAME}.exe"
-    if not source.exists():
-        return False, "未找到独立 exe（dist/ 下无构建产物），跳过分发"
-    dest = target / "bin" / f"{DEFAULT_SKILL_NAME}.exe"
-    if dest.exists() and source.resolve() == dest.resolve():
-        return True, f"独立 exe：{dest}（已是当前文件）"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, dest)
-    return True, f"独立 exe：{dest}"
+    source = standalone_source_dir()
+    if source is None:
+        return False, "未找到独立程序（dist/ 下无构建产物），跳过分发"
+    dest = target / "bin" / STANDALONE_DIR_NAME
+    if source.is_dir():
+        # 清掉旧版单文件布局的残留，避免用户双击到无法启动的旧 exe。
+        legacy = target / "bin" / f"{DEFAULT_SKILL_NAME}.exe"
+        if legacy.exists():
+            try:
+                legacy.unlink()
+            except OSError:
+                pass
+        return _copy_standalone(source, dest)
+    dest_file = target / "bin" / f"{DEFAULT_SKILL_NAME}.exe"
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest_file)
+    return True, f"独立程序：{dest_file}"
 
 
 def distribute_standalone_exe_to(bin_dir: Path) -> tuple[bool, str]:
-    """把独立 exe 复制到指定的 bin 目录（用于 PATH 入口目录）。"""
-    if getattr(sys, "frozen", False):
-        source = Path(sys.executable)
-    else:
-        source = SKILL_ROOT / "dist" / f"{DEFAULT_SKILL_NAME}.exe"
-    if not source.exists():
-        return False, "未找到独立 exe，跳过 PATH 目录分发"
-    dest = bin_dir / f"{DEFAULT_SKILL_NAME}.exe"
-    if dest.exists() and source.resolve() == dest.resolve():
-        return True, f"独立 exe：{dest}（已是当前文件）"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, dest)
-    return True, f"独立 exe：{dest}"
+    """把独立程序复制到指定的 bin 目录（用于 PATH 入口目录）。"""
+    source = standalone_source_dir()
+    if source is None:
+        return False, "未找到独立程序，跳过 PATH 目录分发"
+    if source.is_dir():
+        dest = bin_dir / STANDALONE_DIR_NAME
+        legacy = bin_dir / f"{DEFAULT_SKILL_NAME}.exe"
+        if legacy.exists():
+            try:
+                legacy.unlink()
+            except OSError:
+                pass
+        return _copy_standalone(source, dest)
+    dest_file = bin_dir / f"{DEFAULT_SKILL_NAME}.exe"
+    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest_file)
+    return True, f"独立程序：{dest_file}"
 
 
 # --------------------------------------------------------------------------
@@ -508,6 +598,13 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
 
     removed: list[str] = []
     errors: list[str] = []
+
+    if manage_global:
+        # 先注销 MCP 注册，再删技能目录。顺序很重要：注销逻辑依赖本文件，
+        # 目录一旦删除就无法再执行这一步。
+        ok, message = unregister_mcp_server()
+        notes.append(message)
+
     if skill_dir.exists():
         ok, message = _remove_tree(skill_dir)
         if ok:
@@ -528,9 +625,6 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
                 notes.append(message)
             ok, message = remove_uninstall_entry(expected_location=str(skill_dir))
             notes.append(message)
-        # 移除 MCP 注册，避免卸载后残留失效条目。
-        ok, message = unregister_mcp_server()
-        notes.append(message)
         if RECORD_FILE.exists():
             try:
                 RECORD_FILE.unlink()

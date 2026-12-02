@@ -25,7 +25,6 @@ import sys
 from pathlib import Path
 
 USAGE = """Workmummy - WorkBuddy local LLM management tool (standalone)
-
 Usage: workmummy.exe <command> [arguments...]
 
 Commands:
@@ -60,6 +59,10 @@ DISPATCH = {
     "version": ("self_update.py", ["version"]),
     "uninstall": ("self_update.py", ["uninstall"]),
 }
+
+# 独立程序（onedir 构建）所在的目录名。向上查找技能根时必须跳过它，
+# 否则会把独立程序目录误当成技能根。
+_STANDALONE_DIR_NAMES = {"workmummy-standalone", "_internal"}
 
 MENU = """
 ============================================================
@@ -107,23 +110,41 @@ def _embedded_root() -> Path | None:
 
 
 def find_skill_root() -> Path:
-    """Locate the on-disk skill directory that owns the scripts folder."""
+    """Locate the skill directory that owns the scripts folder.
+
+    Priority order matters:
+
+    1. ``WORKMUMMY_SKILL_ROOT`` — explicit override.
+    2. The embedded copy inside the standalone program.  When the program
+       runs from an extracted folder it carries its own scripts, and using
+       them avoids copying a skill directory onto itself (the installed
+       directory would be both source and target, which silently installs
+       nothing).
+    3. A skill directory above the executable on disk.
+    4. The default installed location.
+    """
     override = os.environ.get("WORKMUMMY_SKILL_ROOT")
     if override and (Path(override) / "scripts").is_dir():
         return Path(override).resolve()
 
+    # 独立程序自带的那份脚本优先：它是"发行版"，比磁盘上可能过期的安装更可靠。
+    embedded = _embedded_root()
+    if embedded:
+        return embedded
+
     exe = Path(sys.executable).resolve()
-    for candidate in (exe.parent, exe.parent.parent):
+    # 逐级向上查找。必须跳过独立程序目录（bin\workmummy-standalone\）：
+    # 它内部含 _internal\ 与 exe，本身不是技能根，若误判会让安装器把
+    # 已安装的技能目录当成源目录自我覆盖，而运行中的 DLL 无法被替换。
+    for candidate in exe.parents:
+        if candidate.name in _STANDALONE_DIR_NAMES:
+            continue
         if (candidate / "scripts").is_dir():
             return candidate
 
     default = Path.home() / ".workbuddy" / "skills" / "workmummy"
     if (default / "scripts").is_dir():
         return default
-
-    embedded = _embedded_root()
-    if embedded:
-        return embedded
 
     raise SystemExit(
         "Error: cannot locate the Workmummy scripts directory.\n"

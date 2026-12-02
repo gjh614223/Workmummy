@@ -8,9 +8,13 @@ __pycache__/
 hardware.json
 *.log
 *.zip
+# 例外：独立程序的官方分发包是发布产物，需要入库
+!dist/workmummy-standalone-win64.zip
 
-# PyInstaller build intermediates (dist/workmummy.exe is kept as a deliverable)
+# PyInstaller build intermediates (the standalone program is kept as a deliverable)
 build/
+# onedir 构建目录不入库，只保留打包好的 zip
+dist/workmummy/
 
 # Editors / OS
 .vscode/

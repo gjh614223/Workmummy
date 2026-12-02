@@ -99,20 +99,23 @@ To share the skill within a single project instead of across all projects, place
 
 ### 3.4 Option D — Standalone executable on Windows (no Python required)
 
-`dist/workmummy.exe` is a single-file build (about 9.8 MB) that embeds a Python 3.13 runtime. It runs on Windows without a system Python installation, so it is suitable for machines where Python is absent or cannot be installed.
+`dist/workmummy-standalone-win64.zip` contains a self-contained build (about 10 MB compressed, 24 MB extracted) that embeds a Python 3.13 runtime. It runs on Windows without a system Python installation, so it is suitable for machines where Python is absent or cannot be installed.
 
 ```powershell
-# Download the executable from the repository
-irm https://raw.githubusercontent.com/gjh614223/Workmummy/a8521a812f86e4e7c7f9470499fa7767620cec1b/dist/workmummy.exe -OutFile workmummy.exe
+# Download the distribution archive and unpack it
+irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/dist/workmummy-standalone-win64.zip -OutFile workmummy-standalone-win64.zip
+Expand-Archive workmummy-standalone-win64.zip -DestinationPath . -Force
 
 # Verify it runs
-.\workmummy.exe version
-.\workmummy.exe doctor
+.\workmummy\workmummy.exe version
+.\workmummy\workmummy.exe doctor
 ```
+
+**Why a folder and not a single .exe.** An earlier build shipped one self-extracting `.exe`. On Windows machines with endpoint protection enabled, that build failed to start: the extractor could not write its bundled `VCRUNTIME140.dll` into the temporary directory and aborted with `Failed to extract VCRUNTIME140.dll: Permission denied`. The copy in the repository kept working only because it had already been vetted, so a freshly downloaded copy did not run. The current build keeps the runtime libraries on disk next to the executable instead of extracting them at every start, which removes the failure mode entirely. Keep `workmummy.exe` and its `_internal\` folder together — moving the executable on its own breaks it.
 
 **Double-click behaviour.** Double-clicking `workmummy.exe` opens an interactive menu instead of printing help and closing the window. Choose `1` to install or update the skill, `2` to check installation status, `3` to run diagnostics, `4` to open the panel, or `5` to show the version. After each action the window waits for Enter before returning to the menu, so status and error messages stay visible. The window closes only when you choose `0`. Scripted calls are unaffected: passing any argument (for example `workmummy.exe doctor`) runs that command directly without the menu, and a no-argument call whose stdin is not interactive prints help and exits as before.
 
-The executable also embeds a copy of the skill scripts and the version file. When a skill installation is present it runs the on-disk scripts, so updates to the scripts take effect without rebuilding the executable. If no installed skill is found it falls back to the embedded copy; in that fallback the self-update and self-uninstall commands have no installed skill directory to act on. To place it on `PATH`, copy it into a directory that is already on `PATH`, for example `%LOCALAPPDATA%\workmummy\workmummy.exe`. On Windows the `.exe` takes precedence over `workmummy.cmd` when both exist in the same directory.
+The executable also embeds a copy of the skill scripts and the version file. When a skill installation is present it runs the on-disk scripts, so updates to the scripts take effect without rebuilding the executable. If no installed skill is found it falls back to the embedded copy; in that fallback the self-update and self-uninstall commands have no installed skill directory to act on. The installer copies the whole standalone program into the skill's `bin\workmummy-standalone\` folder and into `%LOCALAPPDATA%\workmummy\workmummy-standalone\`, so `workmummy install` keeps both copies in step with the build.
 
 To install the skill from the command line instead of the menu:
 
