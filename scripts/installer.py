@@ -133,6 +133,45 @@ def copy_skill(target: Path) -> dict[str, Any]:
     return {"copied": copied, "skipped": skipped, "target": str(target)}
 
 
+def distribute_standalone_exe(target: Path) -> tuple[bool, str]:
+    """把独立 exe 分发到技能 bin 目录。
+
+    dist/ 在复制技能文件时被跳过（构建产物不该污染源码树），但用户双击
+    exe 时用的是技能目录里的那份。这里显式补齐，并保持与构建产物一致。
+
+    从源码树运行时用 dist/ 下的构建产物；从冻结的 exe 运行时，exe 自身
+    就是那个独立程序（sys.executable 指向它自己），直接复制过去。
+    """
+    if getattr(sys, "frozen", False):
+        source = Path(sys.executable)
+    else:
+        source = SKILL_ROOT / "dist" / f"{DEFAULT_SKILL_NAME}.exe"
+    if not source.exists():
+        return False, "未找到独立 exe（dist/ 下无构建产物），跳过分发"
+    dest = target / "bin" / f"{DEFAULT_SKILL_NAME}.exe"
+    if dest.exists() and source.resolve() == dest.resolve():
+        return True, f"独立 exe：{dest}（已是当前文件）"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest)
+    return True, f"独立 exe：{dest}"
+
+
+def distribute_standalone_exe_to(bin_dir: Path) -> tuple[bool, str]:
+    """把独立 exe 复制到指定的 bin 目录（用于 PATH 入口目录）。"""
+    if getattr(sys, "frozen", False):
+        source = Path(sys.executable)
+    else:
+        source = SKILL_ROOT / "dist" / f"{DEFAULT_SKILL_NAME}.exe"
+    if not source.exists():
+        return False, "未找到独立 exe，跳过 PATH 目录分发"
+    dest = bin_dir / f"{DEFAULT_SKILL_NAME}.exe"
+    if dest.exists() and source.resolve() == dest.resolve():
+        return True, f"独立 exe：{dest}（已是当前文件）"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest)
+    return True, f"独立 exe：{dest}"
+
+
 # --------------------------------------------------------------------------
 # 命令行入口
 # --------------------------------------------------------------------------
@@ -378,6 +417,9 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
     stats = copy_skill(target)
     notes.append(f"已复制 {stats['copied']} 个文件到 {target}")
 
+    ok, message = distribute_standalone_exe(target)
+    notes.append(message)
+
     wrapper: Path | None = None
     new_record: dict[str, Any] = {}
     if manage_global:
@@ -388,6 +430,12 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
             wrapper = posix_wrapper(target)
             bin_dir = wrapper.parent
         notes.append(f"命令行入口：{wrapper}")
+
+        if os.name == "nt":
+            # PATH 入口目录里也放一份独立 exe，方便用户直接双击使用，
+            # 并保证它与本次安装的技能内容一致。
+            ok, message = distribute_standalone_exe_to(bin_dir)
+            notes.append(message)
 
         if args.add_path and os.name == "nt":
             ok, message = add_to_path_windows(bin_dir)
