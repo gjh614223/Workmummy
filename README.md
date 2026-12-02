@@ -103,7 +103,7 @@ To share the skill within a single project instead of across all projects, place
 
 ```powershell
 # Download the executable from the repository
-irm https://raw.githubusercontent.com/gjh614223/Workmummy/fff0b48b974513234e13e0d0b05c6a116085ef14/dist/workmummy.exe -OutFile workmummy.exe
+irm https://raw.githubusercontent.com/gjh614223/Workmummy/a8521a812f86e4e7c7f9470499fa7767620cec1b/dist/workmummy.exe -OutFile workmummy.exe
 
 # Verify it runs
 .\workmummy.exe version
@@ -193,6 +193,8 @@ Ask in WorkBuddy chat, for example "open the model download manager" or "show do
 | `storage_info` / `storage_set` | inspect and save the model directory |
 
 Two implementation boundaries are reported honestly to the user: (1) Ollama has no true resumable pause, so `download_pause` terminates the pull process and `download_resume` restarts it (Ollama reuses cached layers); (2) `storage_set` writes `~/.workbuddy/workmummy/config.json` only — Ollama reads `OLLAMA_MODELS` at process start, so a restart is required and the server never edits the Ollama database.
+
+The server speaks newline-delimited JSON-RPC over stdio and returns results in the standard MCP shape (`content: [{type: "text", text: …}]`), so the host renders tool output directly. Progress text is sanitised before display: ANSI escapes, Braille spinner frames and block progress-bar glyphs are stripped, and the status line is reduced to a readable phase such as `pulling manifest` or `verifying sha256 digest`. A terminal status (`Paused by user`, `Cancelled by user`, `Download complete`) is never overwritten by late output from the background reader.
 
 A full client exit (including the tray process) and relaunch is required for a newly added `mcp.json` entry to be loaded. To remove the integration, delete the `workmummy` entry from `mcp.json`; no client files are modified.
 
