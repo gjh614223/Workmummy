@@ -33,6 +33,8 @@ def build() -> Path:
         shutil.rmtree(stale, ignore_errors=True)
     cmd = [
         sys.executable, "-m", "PyInstaller", "--clean",
+        # -y/--noconfirm：即使上次构建的目录残留也能覆盖，不因目录非空中断。
+        "-y",
         "--distpath", str(DIST),
         "--workpath", str(ROOT / "build"),
         str(ROOT / "workmummy.spec"),
@@ -57,13 +59,39 @@ if not exist "workmummy\\workmummy.exe" (
   pause
   exit /b 1
 )
+
+set "WIZARD=workmummy\\_internal\\workmummy\\scripts\\install_wizard.py"
+
+rem Prefer the graphical wizard: it prompts to force-quit WorkBuddy, shows
+rem OK: true in a window that stays open, and launches the cat companion.
+python -c "import tkinter" >nul 2>&1
+if not errorlevel 1 (
+  python "%WIZARD%"
+  goto :EOF
+)
+py -3 -c "import tkinter" >nul 2>&1
+if not errorlevel 1 (
+  py -3 "%WIZARD%"
+  goto :EOF
+)
+
+rem Fallback: no tkinter available - command-line install with a clear result.
 echo.
-echo  Installing Workmummy into WorkBuddy...
-echo.
+echo  [NOTE] GUI wizard unavailable; running command-line install.
 "workmummy\\workmummy.exe" install
-echo.
-echo  --- Installation finished. Read the result above. ---
-echo  Then fully quit WorkBuddy (including the tray icon) and restart it.
+if errorlevel 1 (
+  echo.
+  echo  ============================================================
+  echo    FAILED - installation did not complete. See output above.
+  echo  ============================================================
+) else (
+  echo.
+  echo  ============================================================
+  echo    OK: true   -   Workmummy installed
+  echo  ============================================================
+  echo    Force-quit WorkBuddy and restart it. No other setup needed.
+  echo    The cat companion starts automatically at next login.
+)
 echo.
 pause
 """
