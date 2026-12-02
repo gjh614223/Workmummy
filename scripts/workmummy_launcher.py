@@ -127,23 +127,34 @@ def find_skill_root() -> Path:
     if override and (Path(override) / "scripts").is_dir():
         return Path(override).resolve()
 
+    # 技能根必须有 launcher 自身，不能只凭任意 scripts/ 目录判断。
+    # 否则上级路径里诸 WorkBuddy\resources\vendor\python\scripts 会被误认，
+    # 导致安装去错误目录找 installer.py、静默失败且不输出 OK。
+    def is_skill_root(candidate: Path) -> bool:
+        return (candidate / "scripts" / "workmummy_launcher.py").is_file()
+
+    # 源码态：本脚本所在项目的根目录最可靠。
+    source_root = Path(__file__).resolve().parent.parent
+    if not getattr(sys, "frozen", False) and is_skill_root(source_root):
+        return source_root
+
     # 独立程序自带的那份脚本优先：它是"发行版"，比磁盘上可能过期的安装更可靠。
     embedded = _embedded_root()
-    if embedded:
+    if embedded and is_skill_root(embedded):
         return embedded
 
     exe = Path(sys.executable).resolve()
-    # 逐级向上查找。必须跳过独立程序目录（bin\workmummy-standalone\）：
+    # 逐级向上查找。跳过独立程序目录（bin\workmummy-standalone\）：
     # 它内部含 _internal\ 与 exe，本身不是技能根，若误判会让安装器把
     # 已安装的技能目录当成源目录自我覆盖，而运行中的 DLL 无法被替换。
     for candidate in exe.parents:
         if candidate.name in _STANDALONE_DIR_NAMES:
             continue
-        if (candidate / "scripts").is_dir():
+        if is_skill_root(candidate):
             return candidate
 
     default = Path.home() / ".workbuddy" / "skills" / "workmummy"
-    if (default / "scripts").is_dir():
+    if is_skill_root(default):
         return default
 
     raise SystemExit(
@@ -174,6 +185,16 @@ def _run_command(cmd: str, extra: list[str] | None = None) -> int:
     root = find_skill_root()
     script_name, prefix = DISPATCH[cmd]
     return run_script(root / "scripts" / script_name, prefix + (extra or []))
+
+
+OK_BANNER = """
+  ============================================================
+    OK: true   -   Workmummy 安装完成
+  ============================================================
+   接下来只需：强制退出 WorkBuddy 并重新启动。
+   无需任何额外手动配置。重启后 🐱 悬浮助手会自动出现。
+  ============================================================
+"""
 
 
 def _pause(message: str = "Press Enter to continue...") -> None:
@@ -217,6 +238,8 @@ def _interactive_menu() -> int:
                 print(f"\n[ERROR] {type(exc).__name__}: {exc}", file=sys.stderr)
                 rc = 1
             print(f"\n--- {cmd} finished (exit code {rc}) ---")
+            if cmd == "install" and rc == 0:
+                print(OK_BANNER)
             _pause()
         else:
             print("Invalid selection. Please enter 0-5.")
