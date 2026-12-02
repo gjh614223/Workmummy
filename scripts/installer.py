@@ -404,6 +404,109 @@ def mcp_config_path() -> Path:
     return Path.home() / ".workbuddy" / "mcp.json"
 
 
+# --------------------------------------------------------------------------
+# 🐱 悬浮助手自启：把 cat_companion.py 注册到 Windows 启动文件夹
+# --------------------------------------------------------------------------
+CAT_STARTUP_NAME = "WorkmummyCat.vbs"
+
+
+def _tkinter_python() -> str | None:
+    """找一个带 tkinter 的 Python 解释器来跑悬浮窗。
+
+    WorkBuddy 内置 Python 通常不带 tkinter，因此按候选列表探测，选第一个
+    能 `import tkinter` 的解释器。返回绝对路径或 None。
+    """
+    import subprocess
+
+    candidates: list[str] = []
+    current = Path(sys.executable)
+    if current.suffix.lower() != ".exe" and current.exists():
+        candidates.append(str(current))
+    for name in ("python", "python3"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+    # 常见用户级安装路径（具体解释器，优先于 py 启动器，避免版本漂移）。
+    for ver in ("Python313", "Python312", "Python311", "Python310"):
+        candidates.append(
+            str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / ver / "python.exe")
+        )
+    # uv 管理的解释器
+    uv_base = Path(os.environ.get("APPDATA", "")) / "uv" / "python"
+    if uv_base.exists():
+        candidates.extend(str(p / "python.exe") for p in uv_base.glob("cpython-3.1*") if (p / "python.exe").exists())
+    # py 启动器放最后兜底。
+    py_launcher = shutil.which("py")
+    if py_launcher:
+        candidates.append(py_launcher)
+    seen: set[str] = set()
+    for path in candidates:
+        norm = os.path.normcase(path)
+        if norm in seen or not Path(path).exists():
+            continue
+        seen.add(norm)
+        try:
+            probe = subprocess.run(
+                [path, "-c", "import tkinter"],
+                capture_output=True, timeout=8,
+            )
+            if probe.returncode == 0:
+                return path
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _startup_dir() -> Path | None:
+    """Windows 用户启动文件夹（当前用户，无需管理员权限）。"""
+    if os.name != "nt":
+        return None
+    base = Path(os.environ.get("APPDATA", ""))
+    if not base:
+        return None
+    path = base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    return path if path.exists() else None
+
+
+def register_cat_companion(skill_dir: Path) -> tuple[bool, str]:
+    """注册 🐱 悬浮助手开机自启（Windows 启动文件夹，静默 VBS）。"""
+    startup = _startup_dir()
+    if startup is None:
+        return False, "非 Windows 或启动文件夹不存在，跳过悬浮助手自启"
+    script = skill_dir / "scripts" / "cat_companion.py"
+    if not script.exists():
+        return False, "未找到 cat_companion.py，跳过悬浮助手自启"
+    py = _tkinter_python()
+    if not py:
+        return False, "未找到带 tkinter 的 Python，悬浮助手需手动启动（不影响技能安装）"
+    vbs = startup / CAT_STARTUP_NAME
+    # 用 WScript.Shell 静默启动，避免每次登录弹出黑窗。
+    content = (
+        'Set ws = CreateObject("Wscript.Shell")\n'
+        f'ws.Run """{py}"" ""{script}""", 0, False\n'
+    )
+    try:
+        vbs.write_text(content, encoding="utf-8-sig")
+        return True, f"🐱 悬浮助手已设为开机自启：{vbs}"
+    except OSError as exc:
+        return False, f"悬浮助手自启注册失败（不影响安装）：{exc}"
+
+
+def unregister_cat_companion() -> tuple[bool, str]:
+    """移除 🐱 悬浮助手开机自启项。"""
+    startup = _startup_dir()
+    if startup is None:
+        return True, "无需移除悬浮助手自启（非 Windows）"
+    vbs = startup / CAT_STARTUP_NAME
+    try:
+        if vbs.exists():
+            vbs.unlink()
+            return True, f"已移除悬浮助手自启：{vbs}"
+        return True, "悬浮助手自启项不存在，无需移除"
+    except OSError as exc:
+        return False, f"移除悬浮助手自启失败：{exc}"
+
+
 def _python_executable() -> str:
     """选一个稳定的解释器路径写进 MCP 配置。
 
@@ -538,6 +641,10 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
         # 注册失败不阻断安装：技能本体仍可正常使用。
         ok, message = register_mcp_server(target)
         notes.append(message)
+
+        # 注册 🐱 悬浮助手开机自启（失败不阻断安装）。
+        ok, message = register_cat_companion(target)
+        notes.append(message)
     else:
         entry = target / "bin" / (f"{DEFAULT_SKILL_NAME}.cmd" if os.name == "nt"
                                   else DEFAULT_SKILL_NAME)
@@ -558,7 +665,7 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
         RECORD_FILE.write_text(json.dumps(new_record, ensure_ascii=False, indent=2),
                                encoding="utf-8")
         notes.append(f"安装记录：{RECORD_FILE}")
-    notes.append("提示：完全退出 WorkBuddy（含托盘进程）后重启，技能列表才会刷新。")
+    notes.append("完成：强制退出 WorkBuddy 后重新启动即可，无需其他手动配置。")
     return {"ok": True, "version": version, "scope": "global" if manage_global else "side-load",
             "notes": notes, "record": new_record if manage_global else record}
 
@@ -603,6 +710,9 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
         # 先注销 MCP 注册，再删技能目录。顺序很重要：注销逻辑依赖本文件，
         # 目录一旦删除就无法再执行这一步。
         ok, message = unregister_mcp_server()
+        notes.append(message)
+        # 移除 🐱 悬浮助手自启项。
+        ok, message = unregister_cat_companion()
         notes.append(message)
 
     if skill_dir.exists():
