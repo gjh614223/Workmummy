@@ -107,7 +107,14 @@ irm https://raw.githubusercontent.com/gjh614223/Workmummy/main/dist/workmummy-st
 Expand-Archive workmummy-standalone-win64.zip -DestinationPath . -Force
 ```
 
-**Easiest install:** after extracting, double-click **`install.bat`** in the unpacked folder. It installs the skill, waits for Enter so the result stays on screen, then tells you to restart WorkBuddy. No command line and no hunting for the executable.
+**Easiest install:** after extracting, double-click **`install.bat`** in the unpacked folder. A graphical wizard opens and:
+
+1. prompts you to **force-quit WorkBuddy** (window + tray icon);
+2. after you click *I've quit — install now*, it installs the skill in the background;
+3. shows **`OK: true`** in a window that stays open (never flashes away);
+4. **immediately launches the 🐱 floating companion** — no need to wait for a restart.
+
+If no Python with tkinter is available, the wizard falls back to a command-line install that also prints a clear `OK: true` banner. No command line and no hunting for the executable in either case.
 
 Alternatively run it yourself:
 
