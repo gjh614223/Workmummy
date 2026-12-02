@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.2.0 · Skill code licensed under MIT · Last verified 2 December 2026**
+**Version 1.3.0 · Skill code licensed under MIT · Last verified 2 December 2026**
 
 ---
 
@@ -150,6 +150,8 @@ python -m PyInstaller --clean --distpath dist --workpath build workmummy.spec
 
 **Recommended sequence for a first installation.** (1) Run the installer or copy the folder into the skill directory. (2) Open the Skills panel via the left sidebar *Experts · Skills · Connectors* → *Skills* tab and confirm `workmummy` appears under *Installed*. (3) Start a **new task**. (4) If it does not appear, fully exit the client including the tray process, relaunch, and open a new task.
 
+**Installation success is explicit.** Both `install.bat` and the interactive menu (`workmummy.exe` → `1`) print a clear `OK: true — Workmummy installed` banner when the install succeeds. The only thing left to do is **force-quit WorkBuddy and relaunch it** — no other manual configuration is required. The MCP entry, PATH entry, uninstall record and the 🐱 companion autostart are all set up automatically.
+
 ---
 
 ## 4. Three Ways to Drive Workmummy
@@ -223,6 +225,17 @@ The panel opens `http://127.0.0.1:8777/` and shows:
 - one-click *Diagnose and connect*.
 
 The panel binds to `127.0.0.1` only and is not reachable from the network. Use `--port` to change the port.
+
+### 4.5 🐱 Desktop companion (floating model-pool manager)
+
+Installation registers a small always-on-top cat icon that starts automatically at login (Windows Startup folder, silent VBS launcher). It stays visible across all windows, can be dragged anywhere, and right-click exits. Click the cat to open the menu:
+
+- **🔄 Switch primary model** — pick a new primary from the pool or from downloaded models.
+- **⏹ Stop current model** — lists models from `ollama ps` and stops the selected one.
+- **⬇ Load / download another model** — background `ollama pull` with visible result; downloaded models can be set as primary directly.
+- **⭐ Manage pool** — add/remove models so several stay ready for instant switching (联合多模型待命切换).
+
+State lives in `~/.workbuddy/workmummy/cat-companion.json` (`primary` + `pool`). To start it manually: `python scripts/cat_companion.py` (needs a Python with tkinter; the installer finds one automatically). The companion only manages Ollama models and its own local config — it never modifies WorkBuddy's own configuration.
 
 ---
 
