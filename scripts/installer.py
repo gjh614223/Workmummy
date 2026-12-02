@@ -6,11 +6,13 @@
     2. 生成命令行入口 workmummy（POSIX: ~/.local/bin/workmummy；Windows: %LOCALAPPDATA%\\workmummy\\workmummy.cmd）
     3. 写安装记录 ~/.workbuddy/workmummy/install-record.json
     4. Windows 额外：把 bin 目录加入用户 PATH，并注册「应用和功能」卸载项
+    5. 注册 MCP 服务器 ~/.workbuddy/mcp.json，使 WorkBuddy 主进程自动加载
+       内置的模型下载管理界面（注册失败不阻断安装）
 
 卸载做的事:
     1. 删除技能目录
     2. 删除命令行入口与 PATH 条目
-    3. 删除注册表卸载项与安装记录
+    3. 删除注册表卸载项、MCP 注册与安装记录
     4. 默认保留已下载的模型权重（--purge-models 才提示清理）
 
 作用域规则（重要）:
@@ -267,6 +269,102 @@ def remove_uninstall_entry(expected_location: str | None = None) -> tuple[bool, 
 
 
 # --------------------------------------------------------------------------
+# MCP 服务器注册：让 WorkBuddy 主进程自动加载内置下载管理界面
+# --------------------------------------------------------------------------
+def mcp_config_path() -> Path:
+    return Path.home() / ".workbuddy" / "mcp.json"
+
+
+def _python_executable() -> str:
+    """选一个稳定的解释器路径写进 MCP 配置。
+
+    优先用当前运行的解释器，它一定是可用的绝对路径。若是 PyInstaller 冻结的
+    exe（sys.executable 指向 exe 自身），则退回系统里可找到的 python。
+    """
+    current = Path(sys.executable)
+    if current.exists() and current.suffix.lower() != ".exe":
+        return str(current)
+    for candidate in ("python", "python3"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return str(current)
+
+
+def register_mcp_server(skill_dir: Path) -> tuple[bool, str]:
+    """把 workmummy MCP 服务器写入 ~/.workbuddy/mcp.json。
+
+    只增删 mcpServers.workmummy 这一个键，其余条目原样保留。写入前先备份。
+    失败不阻断安装：MCP 只是增强能力，缺失时技能仍可正常工作。
+    """
+    config = mcp_config_path()
+    script = skill_dir / "scripts" / "model_manager_mcp.py"
+    if not script.exists():
+        return False, f"未找到 MCP 脚本，跳过注册: {script}"
+
+    data: dict[str, Any] = {}
+    if config.exists():
+        try:
+            data = json.loads(config.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return False, f"读取 {config} 失败，跳过 MCP 注册: {exc}"
+        if not isinstance(data, dict):
+            return False, f"{config} 格式异常，跳过 MCP 注册"
+    servers = data.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        return False, f"{config} 的 mcpServers 字段异常，跳过 MCP 注册"
+
+    servers[DEFAULT_SKILL_NAME] = {
+        "command": _python_executable(),
+        "args": [str(script)],
+        "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+    }
+
+    try:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        backup = None
+        if config.exists():
+            backup = config.with_suffix(config.suffix + ".bak")
+            try:
+                shutil.copy2(config, backup)
+            except OSError:
+                backup = None
+        config.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8")
+    except OSError as exc:
+        return False, f"写入 {config} 失败: {exc}"
+
+    message = f"已注册 MCP 服务器（{config}）"
+    if backup:
+        message += f"，原配置已备份到 {backup.name}"
+    message += "；完全退出 WorkBuddy（含托盘进程）后重启生效"
+    return True, message
+
+
+def unregister_mcp_server() -> tuple[bool, str]:
+    """从 ~/.workbuddy/mcp.json 移除 workmummy 条目，其余条目保持不变。"""
+    config = mcp_config_path()
+    if not config.exists():
+        return True, "mcp.json 不存在，无需清理 MCP 注册"
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"读取 {config} 失败: {exc}"
+    if not isinstance(data, dict):
+        return False, f"{config} 格式异常，未做修改"
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict) or DEFAULT_SKILL_NAME not in servers:
+        return True, "未找到 workmummy MCP 条目，无需清理"
+    servers.pop(DEFAULT_SKILL_NAME, None)
+    try:
+        config.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8")
+    except OSError as exc:
+        return False, f"写入 {config} 失败: {exc}"
+    return True, "已移除 workmummy MCP 注册"
+
+
+# --------------------------------------------------------------------------
 # 安装 / 卸载
 # --------------------------------------------------------------------------
 def install(args: argparse.Namespace) -> dict[str, Any]:
@@ -296,6 +394,11 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
             notes.append(message)
 
         ok, message = write_uninstall_entry(target, version)
+        notes.append(message)
+
+        # 注册 MCP 服务器，让 WorkBuddy 主进程自动加载内置下载管理界面。
+        # 注册失败不阻断安装：技能本体仍可正常使用。
+        ok, message = register_mcp_server(target)
         notes.append(message)
     else:
         entry = target / "bin" / (f"{DEFAULT_SKILL_NAME}.cmd" if os.name == "nt"
@@ -377,6 +480,9 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
                 notes.append(message)
             ok, message = remove_uninstall_entry(expected_location=str(skill_dir))
             notes.append(message)
+        # 移除 MCP 注册，避免卸载后残留失效条目。
+        ok, message = unregister_mcp_server()
+        notes.append(message)
         if RECORD_FILE.exists():
             try:
                 RECORD_FILE.unlink()
