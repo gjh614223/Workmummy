@@ -60,20 +60,23 @@ if not exist "workmummy\\workmummy.exe" (
   exit /b 1
 )
 
-set "WIZARD=workmummy\\_internal\\workmummy\\scripts\\install_wizard.py"
+set "LAUNCHER=workmummy\\_internal\\workmummy\\scripts\\wizard_launcher.py"
 
-rem Prefer the graphical wizard: it prompts to force-quit WorkBuddy, shows
-rem OK: true in a window that stays open, and launches the cat companion.
-python -c "import tkinter" >nul 2>&1
-if not errorlevel 1 (
-  python "%WIZARD%"
-  goto :EOF
+rem Prefer the graphical wizard. wizard_launcher.py reuses installer's
+rem Python-with-tkinter detection (covers uv/venv installs that plain
+rem "python"/"py -3" probes miss). Exit code 2 => fall back to CLI.
+set "PYCMD="
+where python >nul 2>&1
+if not errorlevel 1 set "PYCMD=python"
+if "%PYCMD%"=="" (
+  where py >nul 2>&1
+  if not errorlevel 1 set "PYCMD=py"
 )
-py -3 -c "import tkinter" >nul 2>&1
-if not errorlevel 1 (
-  py -3 "%WIZARD%"
-  goto :EOF
-)
+if "%PYCMD%"=="" goto :CLI
+"%PYCMD%" "%LAUNCHER%"
+if not errorlevel 2 goto :EOF
+
+:CLI
 
 rem Fallback: no tkinter available - command-line install with a clear result.
 echo.
