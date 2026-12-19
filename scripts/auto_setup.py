@@ -28,7 +28,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from win_subprocess import run_hidden  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import storage_volume  # noqa: E402
+
 SKILL_ROOT = HERE.parent
 DEFAULT_BASE = "http://127.0.0.1:11434"
 MODELS_JSON = Path.home() / ".workbuddy" / "models.json"
@@ -47,11 +53,8 @@ def run_python(script: Path, args: list[str], timeout: int = 180) -> dict[str, A
     if not script.exists():
         return {"ok": False, "error": f"脚本缺失: {script.name}"}
     try:
-        proc = subprocess.run(
-            [sys.executable, str(script), *args, "--json"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout,
-        )
+        proc = run_hidden([sys.executable, str(script), *args, "--json"],
+                          timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"{script.name} 执行超时"}
     except OSError as exc:
@@ -124,8 +127,7 @@ def diagnose(base: str = DEFAULT_BASE) -> dict[str, Any]:
         ollama_exe = shutil.which("ollama")
     if ollama_exe:
         try:
-            proc = subprocess.run([ollama_exe, "--version"], capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace", timeout=15)
+            proc = run_hidden([ollama_exe, "--version"], timeout=15)
             version = (proc.stdout or "").strip() or "版本未知"
         except (OSError, subprocess.SubprocessError):
             version = "版本未知"
@@ -319,10 +321,30 @@ def run_setup(args: argparse.Namespace) -> dict[str, Any]:
     path_issue_names = {"模型目录一致", "服务与磁盘一致"}
     path_issues = [i for i in report["issues"] if i["name"] in path_issue_names]
     if args.repair or path_issues:
-        target = Path(args.models_dir) if args.models_dir else (
-            Path(report["summary"].get("models_dir") or (Path.home() / ".ollama" / "models")))
-        if not target.exists():
-            target = Path.home() / ".ollama" / "models"
+        # 盘符变化修复：优先按「卷标识」找回原目录，绝不在磁盘离线时静默回退到 C 盘。
+        # 卷标识锚点来自 workmummy 配置（由 set_storage 记录）。
+        target = Path(args.models_dir) if args.models_dir else None
+        if target is None:
+            try:
+                import deck_core
+                cfg = deck_core.load_config()
+                configured = str(cfg.get("storage_dir") or "")
+                volume_id = str(cfg.get("storage_volume_id") or "")
+                if configured:
+                    resolved = storage_volume.resolve_storage(configured, volume_id)
+                    target = Path(resolved["path"])
+                    if resolved["status"] == "offline":
+                        steps.append({
+                            "step": "修复模型目录", "ok": False,
+                            "detail": {"applied": False, "status": "offline",
+                                       "notes": [resolved["message"]]},
+                        })
+                        target = None
+            except Exception:
+                target = None
+        if target is None:
+            target = Path(report["summary"].get("models_dir") or
+                          (Path.home() / ".ollama" / "models"))
         repair = repair_models_path(target)
         steps.append({"step": "修复模型目录", "ok": repair["applied"], "detail": repair})
     else:

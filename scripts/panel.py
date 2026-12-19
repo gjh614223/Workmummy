@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -34,6 +35,9 @@ SKILL_ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import manage_models  # noqa: E402  同目录模块，需要先补 sys.path
+from win_subprocess import (  # noqa: E402
+    build_creationflags, hidden_startupinfo, run_hidden,
+)
 
 VERSION_FILE = SKILL_ROOT / "VERSION"
 REPO = "gjh614223/Workmummy"
@@ -93,9 +97,15 @@ def _run_ollama_task(task_id: str, args: list[str]) -> None:
         return
     _append(task_id, f"$ ollama {' '.join(args)}")
     try:
-        proc = subprocess.Popen([exe, *args], stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace", bufsize=1)
+        popen_kwargs: dict[str, Any] = {
+            "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT,
+            "text": True, "encoding": "utf-8", "errors": "replace", "bufsize": 1,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = build_creationflags(
+                detached=False, new_group=False)
+            popen_kwargs["startupinfo"] = hidden_startupinfo()
+        proc = subprocess.Popen([exe, *args], **popen_kwargs)
     except OSError as exc:
         _append(task_id, f"启动失败: {exc}")
         _finish(task_id, "error")
@@ -111,9 +121,7 @@ def _run_ollama_task(task_id: str, args: list[str]) -> None:
 def _run_script_task(task_id: str, script: Path, args: list[str]) -> None:
     _append(task_id, f"$ python {script.name} {' '.join(args)}")
     try:
-        proc = subprocess.run([sys.executable, str(script), *args],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=3600)
+        proc = run_hidden([sys.executable, str(script), *args], timeout=3600)
         for line in (proc.stdout or "").splitlines():
             _append(task_id, line)
         if proc.returncode != 0:
@@ -144,8 +152,7 @@ def _run_ollama_sequence(task_id: str, commands: list[list[str]],
     for index, args in enumerate(commands):
         _append(task_id, f"$ ollama {' '.join(args)}")
         try:
-            proc = subprocess.run([exe, *args], capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=900)
+            proc = run_hidden([exe, *args], timeout=900)
         except (OSError, subprocess.SubprocessError) as exc:
             _append(task_id, f"执行失败: {exc}")
             if index >= critical_index:

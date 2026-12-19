@@ -44,6 +44,7 @@ SKILL_ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import manage_models  # noqa: E402
+import storage_volume  # noqa: E402
 
 STATE_FILE = Path(os.environ.get(
     "WORKMUMMY_MCP_STATE",
@@ -344,9 +345,27 @@ def tool_download_cancel(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_storage_info(args: dict[str, Any]) -> dict[str, Any]:
+    # 按卷标识纠正盘符漂移（读 trip：仅当卷锚点可用时重定位/告警）。
+    # 与桌面应用共用同一套配置源 deck-config.json，避免两个入口显示不同盘符。
+    reconcile: dict[str, Any] = {}
+    try:
+        import deck_core
+
+        cfg = deck_core.load_config()
+        configured = str(cfg.get("storage_dir") or "")
+        volume_id = str(cfg.get("storage_volume_id") or "")
+        if configured:
+            reconcile = storage_volume.resolve_storage(configured, volume_id)
+    except (OSError, ValueError, ImportError):
+        reconcile = {}
+    effective = (
+        reconcile.get("path") if reconcile.get("status") in ("ok", "remapped")
+        else None
+    )
     return {
-        "models_dir": str(manage_models.effective_models_dir()),
+        "models_dir": str(effective) if effective else str(manage_models.effective_models_dir()),
         "ollama_models_env": os.environ.get("OLLAMA_MODELS", ""),
+        "reconcile": reconcile,
     }
 
 

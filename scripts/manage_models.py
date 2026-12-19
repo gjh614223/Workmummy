@@ -33,6 +33,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from win_subprocess import run_hidden  # noqa: E402
+
 REGISTRY = "https://registry.ollama.ai"
 LIBRARY = "https://ollama.com"
 MANIFEST_ACCEPT = "application/vnd.docker.distribution.manifest.v2+json"
@@ -219,6 +221,40 @@ def effective_models_dir(explicit: str | None = None) -> Path:
     return Path.home() / ".ollama" / "models"
 
 
+def set_sqlite_models_path(path: str | os.PathLike[str]) -> tuple[bool, str]:
+    """把 Ollama 桌面版 settings.models 写为 path，写前备份数据库。
+
+    供「盘符变化时按卷标识纠正」复用：卷标识未变、盘符改变时，需要同步
+    Ollama 自己的数据库，否则桌面版仍按旧盘符找模型。失败如实返回，
+    不伪装成功。
+    """
+    if os.name != "nt":
+        return False, "非 Windows 平台无 Ollama 桌面版数据库"
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return False, "未找到 LOCALAPPDATA"
+    db = Path(local) / "Ollama" / "db.sqlite"
+    if not db.exists():
+        return False, f"未找到 Ollama 数据库：{db}"
+    target = os.fspath(path).replace("\\", "/")
+    backup = None
+    try:
+        import shutil
+        import time
+
+        backup = db.with_name(f"db.sqlite.bak.{int(time.time())}")
+        shutil.copy2(db, backup)
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute("UPDATE settings SET models = ?", (target,))
+            con.commit()
+        finally:
+            con.close()
+        return True, f"已更新 Ollama 数据库 models={target}（备份：{backup}）"
+    except (OSError, sqlite3.Error) as exc:
+        return False, f"更新 Ollama 数据库失败：{exc}（备份：{backup or '未生成'}）"
+
+
 def split_ref(ref: str) -> tuple[str, str]:
     """把 'qwen3:8b' 拆成 ('qwen3', '8b')；没有冒号时 tag 为 latest。"""
     if ":" in ref:
@@ -332,13 +368,7 @@ def ollama_cli(args: list[str], capture: bool = True) -> tuple[int, str]:
                      "若已安装请确认可执行文件位置（Windows 桌面版默认在 "
                      "%LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe）")
     try:
-        proc = subprocess.run(
-            [exe, *args],
-            capture_output=capture,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        proc = run_hidden([exe, *args])
     except OSError as exc:
         return 126, f"调用 ollama 失败: {exc}"
     out = (proc.stdout or "") + (proc.stderr or "")
@@ -564,10 +594,7 @@ def _hardware_budget() -> float | None:
     if not script.exists():
         return None
     try:
-        proc = subprocess.run(
-            [sys.executable, str(script), "--json"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
-        )
+        proc = run_hidden([sys.executable, str(script), "--json"], timeout=90)
         data = json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None

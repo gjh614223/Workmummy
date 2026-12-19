@@ -1,6 +1,6 @@
 # Workmummy — WorkBuddy Local LLM Plugin
 
-**Version 1.3.0 · Skill code licensed under MIT · Last verified 2 December 2026**
+**Version 1.4.0 · Skill code licensed under MIT · Last verified 19 December 2026**
 
 ---
 
@@ -112,7 +112,8 @@ Expand-Archive workmummy-standalone-win64.zip -DestinationPath . -Force
 1. prompts you to **force-quit WorkBuddy** (window + tray icon);
 2. after you click *I've quit — install now*, it installs the skill in the background;
 3. shows **`OK: true`** in a window that stays open (never flashes away);
-4. **immediately launches the 🐱 floating companion** — no need to wait for a restart.
+4. **immediately launches the 🐱 floating companion** — no need to wait for a restart;
+5. detects **Ollama** — if absent, offers an *Install Ollama automatically* button that runs the official installer (`irm https://ollama.com/install.ps1 | iex`) in the background with live progress. Skipping it or a failure does not affect the workmummy installation, and the manual command is shown on failure.
 
 If no Python with tkinter is available, the wizard falls back to a command-line install that also prints a clear `OK: true` banner. No command line and no hunting for the executable in either case.
 

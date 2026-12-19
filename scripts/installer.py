@@ -468,6 +468,23 @@ def _startup_dir() -> Path | None:
     return path if path.exists() else None
 
 
+def _write_wsh_script(path: Path, content: str) -> tuple[bool, str]:
+    """写 Windows Script Host 脚本，编码必须让 WSH 能正确解析。
+
+    WSH 不认 UTF-8 with BOM（会报 800A0408 语法错误）。因此：
+      * 纯 ASCII 内容 → 直接写 ASCII，无 BOM；
+      * 含非 ASCII（中文用户名等）→ 写 UTF-16LE + BOM，WSH 能识别。
+    """
+    try:
+        if content.isascii():
+            path.write_bytes(content.encode("ascii"))
+            return True, f"已写入 {path}（ASCII，无 BOM）"
+        path.write_bytes(b"\xff\xfe" + content.encode("utf-16-le"))
+        return True, f"已写入 {path}（UTF-16LE BOM）"
+    except OSError as exc:
+        return False, f"写入启动脚本失败：{exc}"
+
+
 def register_cat_companion(skill_dir: Path) -> tuple[bool, str]:
     """注册 🐱 悬浮助手开机自启（Windows 启动文件夹，静默 VBS）。"""
     startup = _startup_dir()
@@ -485,11 +502,10 @@ def register_cat_companion(skill_dir: Path) -> tuple[bool, str]:
         'Set ws = CreateObject("Wscript.Shell")\n'
         f'ws.Run """{py}"" ""{script}""", 0, False\n'
     )
-    try:
-        vbs.write_text(content, encoding="utf-8-sig")
-        return True, f"🐱 悬浮助手已设为开机自启：{vbs}"
-    except OSError as exc:
-        return False, f"悬浮助手自启注册失败（不影响安装）：{exc}"
+    ok, message = _write_wsh_script(vbs, content)
+    if not ok:
+        return False, f"悬浮助手自启注册失败（不影响安装）：{message}"
+    return True, f"🐱 悬浮助手已设为开机自启：{vbs}"
 
 
 def unregister_cat_companion() -> tuple[bool, str]:
@@ -505,6 +521,34 @@ def unregister_cat_companion() -> tuple[bool, str]:
         return True, "悬浮助手自启项不存在，无需移除"
     except OSError as exc:
         return False, f"移除悬浮助手自启失败：{exc}"
+
+
+def register_desktop_app(skill_dir: Path) -> tuple[bool, str]:
+    """创建桌面与开始菜单快捷方式（带图标），供双击启动 workmummy。"""
+    try:
+        import desktop_shortcut
+    except ImportError as exc:
+        return False, f"未找到 desktop_shortcut.py，跳过桌面图标（{exc}）"
+    try:
+        result = desktop_shortcut.install_desktop_entry(skill_dir)
+    except Exception as exc:  # 图标/快捷方式失败不阻断安装
+        return False, f"桌面快捷方式创建失败（不影响安装）：{exc}"
+    notes = result.get("notes", [])
+    detail = "；".join(str(note) for note in notes[:3])
+    return bool(result.get("ok")), f"{result.get('message', '')}。{detail}"
+
+
+def unregister_desktop_app(skill_dir: Path) -> tuple[bool, str]:
+    """移除桌面与开始菜单快捷方式。"""
+    try:
+        import desktop_shortcut
+    except ImportError:
+        return True, "未找到 desktop_shortcut.py，无需移除桌面图标"
+    try:
+        result = desktop_shortcut.uninstall_desktop_entry(skill_dir)
+    except Exception as exc:
+        return False, f"移除桌面快捷方式失败：{exc}"
+    return True, result.get("message", "已移除桌面快捷方式")
 
 
 def _python_executable() -> str:
@@ -645,6 +689,10 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
         # 注册 🐱 悬浮助手开机自启（失败不阻断安装）。
         ok, message = register_cat_companion(target)
         notes.append(message)
+
+        # 创建桌面图标与开始菜单入口（失败不阻断安装）。
+        ok, message = register_desktop_app(target)
+        notes.append(message)
     else:
         entry = target / "bin" / (f"{DEFAULT_SKILL_NAME}.cmd" if os.name == "nt"
                                   else DEFAULT_SKILL_NAME)
@@ -713,6 +761,9 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
         notes.append(message)
         # 移除 🐱 悬浮助手自启项。
         ok, message = unregister_cat_companion()
+        notes.append(message)
+        # 移除桌面与开始菜单快捷方式（图标文件随技能目录一起删除）。
+        ok, message = unregister_desktop_app(skill_dir)
         notes.append(message)
 
     if skill_dir.exists():

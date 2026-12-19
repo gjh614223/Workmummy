@@ -8,6 +8,7 @@ __pycache__/
 hardware.json
 *.log
 *.zip
+.backup/
 # 例外：独立程序的官方分发包是发布产物，需要入库
 !dist/workmummy-standalone-win64.zip
 
@@ -16,6 +17,8 @@ build/
 # onedir 构建目录不入库，只保留打包好的 zip
 dist/workmummy/
 dist/workmummy-standalone-win64/
+# 安装器在本机生成的 standalone 副本，仓库以 dist zip 分发，不入库
+bin/workmummy-standalone/
 
 # Editors / OS
 .vscode/

@@ -26,17 +26,27 @@ UNKNOWN = "unknown"
 
 
 def _run(cmd: list[str] | str, timeout: int = 12) -> str:
-    """Run a command safely; return stdout or empty string on any failure."""
+    """Run a command safely; return stdout or empty string on any failure.
+
+    Windows 下的 PowerShell/CIM 探测一律隐藏窗口，避免点击「重新检测硬件」
+    或打开应用时闪出 PowerShell 控制台。
+    """
     shell = isinstance(cmd, str)
+    kwargs: dict[str, Any] = {
+        "shell": shell,
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout,
+        "check": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        kwargs["startupinfo"] = startup
     try:
-        proc = subprocess.run(
-            cmd,
-            shell=shell,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        proc = subprocess.run(cmd, **kwargs)
         return proc.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""

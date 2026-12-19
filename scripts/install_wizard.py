@@ -23,6 +23,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
 
+from win_subprocess import run_hidden, spawn_detached  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SKILL_ROOT = HERE.parent
 BG = "#FFF8E1"      # 暖米色
@@ -63,8 +65,7 @@ def _find_tkinter_python() -> str | None:
             continue
         seen.add(norm)
         try:
-            probe = subprocess.run([path, "-c", "import tkinter"],
-                                   capture_output=True, timeout=8)
+            probe = run_hidden([path, "-c", "import tkinter"], timeout=8)
             if probe.returncode == 0:
                 return path
         except (OSError, subprocess.SubprocessError):
@@ -77,11 +78,7 @@ def run_installer() -> tuple[int, str]:
     py = sys.executable
     installer = HERE / "installer.py"
     try:
-        proc = subprocess.run(
-            [py, str(installer), "install"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=300,
-        )
+        proc = run_hidden([py, str(installer), "install"], timeout=300)
         out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
         return proc.returncode, out.strip()
     except subprocess.TimeoutExpired:
@@ -110,12 +107,7 @@ def launch_companion() -> tuple[bool, str]:
     if not script.exists():
         return False, "未找到 cat_companion.py，悬浮助手不可用。"
     try:
-        creationflags = 0
-        if os.name == "nt":
-            creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | \
-                            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        subprocess.Popen([py, str(script)], creationflags=creationflags,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        spawn_detached([py, str(script)])
         return True, "🐱 悬浮助手已启动。"
     except OSError as exc:
         return False, f"悬浮助手启动失败：{exc}（下次登录会自动启动）"
@@ -148,7 +140,8 @@ class Wizard:
             "  2. 右键托盘图标选择「退出」\n"
             "  3. 确认任务管理器中无 WorkBuddy.exe 进程\n\n"
             "退出后点击下方按钮，程序会自动完成安装，\n"
-            "并显示 OK: true，随后自动出现 🐱 悬浮助手。"
+            "并显示 OK: true，随后自动出现 🐱 悬浮助手，\n"
+            "同时在桌面创建「workmummy」图标（可双击启动）。"
         )
         tk.Label(self.root, text=msg, font=("Microsoft YaHei", 11), bg=BG, fg=FG,
                  justify="left").pack(padx=30, anchor="w")
@@ -176,6 +169,85 @@ class Wizard:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _ollama_section(self) -> None:
+        """在工作流末尾追加 Ollama 状态与一键安装入口（失败不阻断安装）。"""
+        # 惰性导入：ollama_setup 依赖 manage_models，无 tkinter 环境下也能导入。
+        try:
+            import ollama_setup
+        except ImportError as exc:
+            tk.Label(self.root, text=f"Ollama 状态：无法检测（{exc}）",
+                     font=("Microsoft YaHei", 9), bg=BG, fg="#757575").pack(
+                         padx=30, pady=(8, 0), anchor="w")
+            return
+
+        installed, detail = ollama_setup.is_installed()
+        if installed:
+            tk.Label(self.root, text=f"🦙 Ollama 已安装：{detail}",
+                     font=("Microsoft YaHei", 10), bg=BG, fg=OK_GREEN).pack(
+                         padx=30, pady=(8, 0), anchor="w")
+            return
+
+        frame = tk.Frame(self.root, bg="#FFF3E0")
+        frame.pack(padx=24, pady=(10, 0), fill="x")
+        tk.Label(frame, text="🦙 未检测到 Ollama（本地模型运行所需）",
+                 font=("Microsoft YaHei", 10, "bold"), bg="#FFF3E0", fg="#E65100").pack(
+                     padx=10, pady=(8, 2), anchor="w")
+        tk.Label(frame,
+                 text="点击下方按钮自动下载并安装官方 Ollama（约 200MB，需联网）。\n"
+                      "也可跳过，之后手动安装。安装失败不影响 Workmummy 本身。",
+                 font=("Microsoft YaHei", 9), bg="#FFF3E0", fg=FG,
+                 justify="left").pack(padx=10, anchor="w")
+        tk.Button(frame, text="自动安装 Ollama", command=self._on_install_ollama,
+                  font=("Microsoft YaHei", 10, "bold"), bg=ACCENT, fg="white",
+                  activebackground="#BF360C", padx=14, pady=6, relief="flat").pack(
+                      padx=10, pady=(6, 10), anchor="w")
+
+    def _on_install_ollama(self) -> None:
+        """切换到 Ollama 安装进度页，后台执行官方安装脚本。"""
+        self._clear()
+        tk.Label(self.root, text="⏳ 正在安装 Ollama…",
+                 font=("Microsoft YaHei", 14, "bold"), bg=BG, fg=ACCENT).pack(pady=(40, 10))
+        self.ollama_status = tk.Label(
+            self.root, text="正在下载官方安装包（约 200MB），请保持联网并耐心等待",
+            font=("Microsoft YaHei", 10), bg=BG, fg=FG, wraplength=440, justify="left")
+        self.ollama_status.pack(padx=30)
+
+        def worker() -> None:
+            try:
+                import ollama_setup
+                result = ollama_setup.install(
+                    progress=lambda msg: self.root.after(0, lambda m=msg: self._ollama_progress(m)))
+            except Exception as exc:  # noqa: BLE001 - 安装异常须如实呈现给用户界面
+                result = {"ok": False, "notes": [f"安装过程异常: {exc}"]}
+            self.root.after(0, lambda: self._ollama_done(result))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _ollama_progress(self, message: str) -> None:
+        try:
+            self.ollama_status.config(text=message)
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _ollama_done(self, result: dict) -> None:
+        self._clear()
+        ok = bool(result.get("ok"))
+        title = "✅ Ollama 安装完成" if ok else "❌ Ollama 未安装成功"
+        color = OK_GREEN if ok else "#C62828"
+        tk.Label(self.root, text=title, font=("Microsoft YaHei", 14, "bold"),
+                 bg=BG, fg=color).pack(pady=(30, 8))
+        detail = result.get("detail") or "\n".join(result.get("notes", []))[-800:]
+        tk.Label(self.root, text=detail, font=("Microsoft YaHei", 10), bg=BG, fg=FG,
+                 wraplength=460, justify="left").pack(padx=30, anchor="w")
+        if not ok:
+            tk.Label(self.root,
+                     text="可稍后手动安装：在 PowerShell 运行 irm https://ollama.com/install.ps1 | iex",
+                     font=("Consolas", 9), bg=BG, fg=FG, wraplength=460,
+                     justify="left").pack(padx=30, pady=(12, 0), anchor="w")
+        tk.Button(self.root, text="完成", command=self.root.destroy,
+                  font=("Microsoft YaHei", 11, "bold"), bg=ACCENT, fg="white",
+                  padx=24, pady=6, relief="flat").pack(pady=(18, 0))
+
     def _on_done(self, rc: int, out: str) -> None:
         self._clear()
         ok = install_succeeded(rc, out)
@@ -188,10 +260,14 @@ class Wizard:
             detail = (
                 "已完成：技能文件、MCP 注册、PATH、卸载项、开机自启。\n\n"
                 + ("🐱 悬浮助手已启动，现在就能在桌面看到它。\n" if cat_ok else f"{cat_msg}\n")
-                + "\n现在请重新启动 WorkBuddy 以加载技能与 MCP。"
+                + "🗂 桌面已创建「workmummy」图标，双击即可打开主界面：\n"
+                "   查看硬件匹配推荐、选择模型版本、下载并查看进度、布置主模型与备用池。\n\n"
+                + "现在请重新启动 WorkBuddy 以加载技能与 MCP。"
             )
             tk.Label(self.root, text=detail, font=("Microsoft YaHei", 10), bg=BG, fg=FG,
                      justify="left", wraplength=460).pack(padx=30, pady=(16, 0), anchor="w")
+            # Ollama 可选安装：检测到未装时给出一键安装按钮；失败不影响已完成的 workmummy 安装。
+            self._ollama_section()
             tk.Button(self.root, text="完成", command=self.root.destroy,
                       font=("Microsoft YaHei", 11, "bold"), bg=ACCENT, fg="white",
                       padx=24, pady=6, relief="flat").pack(pady=(18, 0))
