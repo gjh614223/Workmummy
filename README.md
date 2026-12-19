@@ -97,6 +97,15 @@ Repository names on GitHub are case-sensitive in raw-file URLs. Use the exact sp
 
 To share the skill within a single project instead of across all projects, place the folder in `{project}/.workbuddy/skills/` and commit it to that project's repository.
 
+### 3.3.1 macOS source distribution
+
+`dist/workmummy-macos-<VERSION>.tar.gz` is the macOS distribution. It ships the full source with LF line endings and executable permissions, and is separate from the Windows standalone build — neither overwrites the other. PyInstaller cannot cross-compile, so macOS uses the source + `install.sh` path; Python 3.8+ is required. See `INSTALL-macOS.md` inside the archive for the full procedure and verification steps.
+
+```bash
+tar -xzf workmummy-macos-<VERSION>.tar.gz && cd workmummy
+bash install.sh --local
+```
+
 ### 3.4 Option D — Standalone executable on Windows (no Python required)
 
 `dist/workmummy-standalone-win64.zip` contains a self-contained build (about 10 MB compressed, 24 MB extracted) that embeds a Python 3.13 runtime. It runs on Windows without a system Python installation, so it is suitable for machines where Python is absent or cannot be installed.
